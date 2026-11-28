@@ -37,8 +37,9 @@ BEGIN
 END $$;
 DO $fixtures$
 DECLARE t uuid; a uuid; b uuid; operator_id uuid := gen_random_uuid(); accountant uuid := gen_random_uuid();
- partial uuid := gen_random_uuid(); binding uuid; op uuid; ref text; e uuid; fiscal_uuid uuid := gen_random_uuid();
+ partial uuid := gen_random_uuid(); binding uuid; binding_b uuid; op uuid; ref text; e uuid; fiscal_uuid uuid := gen_random_uuid();
  cfdi uuid; cancelled uuid; doc uuid; receivable uuid; file_id uuid; xml_bytes bytea;
+ customer uuid; other_customer uuid;
 BEGIN
  INSERT INTO public.tenants(name,slug) VALUES('Synthetic multifolio','multifolio-local') RETURNING id INTO t;
  INSERT INTO auth.users(id,email) SELECT id,id||'@example.test' FROM unnest(ARRAY[operator_id,accountant,partial]) AS ids(id);
@@ -57,12 +58,25 @@ BEGIN
  VALUES(t,accountant,'approved_financial_01','verified_human','https://synthetic-access.invalid/auth/v1',
   'synthetic-only',accountant,now()-interval '1 minute') RETURNING id INTO binding;
  INSERT INTO public.membership_company_capabilities(tenant_id,user_id,company_id,capability_code,financial_binding_id,approval_reference,granted_by)
- SELECT t,user_id,a,cap,CASE WHEN cap='financial.full.read' THEN binding END,'synthetic-only',accountant
+ SELECT t,user_id,a,cap,CASE WHEN cap IN ('financial.full.read','export.financial') THEN binding END,'synthetic-only',accountant
  FROM (VALUES(operator_id,'operations.read'),(operator_id,'operations.transition'),
-  (accountant,'financial.full.read'),(accountant,'finance.write'),(accountant,'billing.document.read'),(partial,'finance.write')) AS grants(user_id,cap);
+  (accountant,'financial.full.read'),(accountant,'finance.write'),(accountant,'billing.document.read'),
+  (accountant,'billing.multifolio.link'),(accountant,'operations.read'),(accountant,'receivables.read'),(accountant,'receivables.collect'),
+  (accountant,'export.financial'),(partial,'finance.write')) AS grants(user_id,cap);
+ INSERT INTO public.membership_company_access(tenant_id,user_id,company_id,granted_by) VALUES(t,partial,b,accountant);
+ INSERT INTO private.financial_principal_bindings(tenant_id,user_id,principal_code,identity_kind,
+  identity_issuer,approval_reference,verified_by,verified_at)
+ VALUES(t,partial,'approved_financial_02','verified_human','https://synthetic-access.invalid/auth/v1',
+  'synthetic-only',accountant,now()-interval '1 minute') RETURNING id INTO binding_b;
+ INSERT INTO public.membership_company_capabilities(tenant_id,user_id,company_id,capability_code,
+  financial_binding_id,approval_reference,granted_by)
+ SELECT t,partial,b,cap,CASE WHEN cap='financial.full.read' THEN binding_b END,'synthetic-only',accountant
+ FROM unnest(ARRAY['financial.full.read','finance.write','billing.document.read','billing.multifolio.link']) AS grants(cap);
+ INSERT INTO public.customers(tenant_id,display_name,tax_id) VALUES(t,'Synthetic customer','CCC010101CC1') RETURNING id INTO customer;
+ INSERT INTO public.customers(tenant_id,display_name,tax_id) VALUES(t,'Other customer','DDD010101DD1') RETURNING id INTO other_customer;
  PERFORM set_config('d.u',accountant::text,true);
  FOREACH ref IN ARRAY ARRAY['A1','A2','B1','A10','A3','A4','a1'] LOOP
-  INSERT INTO public.operations(tenant_id,reference_code,status) VALUES(t,ref,CASE WHEN ref='A3' THEN 'planned' ELSE 'delivered' END) RETURNING id INTO op;
+  INSERT INTO public.operations(tenant_id,customer_id,reference_code,status) VALUES(t,CASE WHEN ref IN ('A10','a1') THEN other_customer ELSE customer END,ref,CASE WHEN ref='A3' THEN 'planned' ELSE 'delivered' END) RETURNING id INTO op;
   PERFORM pg_temp.resolve('operations',op,CASE WHEN ref='B1' THEN b ELSE a END);
   IF ref<>'a1' THEN PERFORM set_config('d.'||lower(ref),op::text,true); END IF;
  END LOOP;
@@ -81,8 +95,7 @@ BEGIN
  xml_bytes:=convert_to(format(
   '<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" Version="4.0" TipoDeComprobante="I" Moneda="MXN" Total="116.00">
    <cfdi:Emisor Rfc="AAA010101AA1"/><cfdi:Receptor Rfc="CCC010101CC1"/>
-   <cfdi:Conceptos><cfdi:Concepto NoIdentificacion="A1" Descripcion="A10"/><cfdi:Concepto NoIdentificacion="A2"/>
-   <cfdi:Concepto NoIdentificacion="B1"/><cfdi:Concepto NoIdentificacion="A3"/><cfdi:Concepto NoIdentificacion="A4"/></cfdi:Conceptos>
+   <cfdi:Conceptos><cfdi:Concepto Descripcion="Servicio sintético"/></cfdi:Conceptos>
    <cfdi:Complemento><tfd:TimbreFiscalDigital UUID="%s"/></cfdi:Complemento>
    </cfdi:Comprobante>',fiscal_uuid),'UTF8');
  INSERT INTO public.document_files(tenant_id,storage_bucket,storage_path,file_name,mime_type,size_bytes,checksum_sha256,
@@ -95,14 +108,15 @@ BEGIN
  WHERE id=file_id;
  UPDATE public.billing_cfdis SET xml_document_file_id=file_id WHERE id=cfdi;
 
- INSERT INTO public.billing_documents(tenant_id,linked_cfdi_id,status,subtotal,total,created_by)
- VALUES(t,cfdi,'stamped',100,116,accountant) RETURNING id INTO doc;
+ INSERT INTO public.billing_documents(tenant_id,customer_id,linked_cfdi_id,status,subtotal,total,created_by)
+ VALUES(t,customer,cfdi,'stamped',100,116,accountant) RETURNING id INTO doc;
  PERFORM pg_temp.resolve('billing_documents',doc,a);
- INSERT INTO public.finance_invoices(tenant_id,direction,counterparty_name,reference,amount,currency,status,linked_cfdi_id,billing_document_id,created_by)
- VALUES(t,'ar','Synthetic customer','MULTIFOLIO-AR',116,'MXN','open',cfdi,doc,accountant) RETURNING id INTO receivable;
+ INSERT INTO public.finance_invoices(tenant_id,customer_id,direction,counterparty_name,reference,amount,currency,status,linked_cfdi_id,billing_document_id,created_by)
+ VALUES(t,customer,'ar','Synthetic customer','MULTIFOLIO-AR',116,'MXN','open',cfdi,doc,accountant) RETURNING id INTO receivable;
  PERFORM pg_temp.resolve('finance_invoices',receivable,a);
 
  PERFORM set_config('d.t',t::text,true); PERFORM set_config('d.a',a::text,true);
+ PERFORM set_config('d.b',b::text,true);
  PERFORM set_config('d.operator',operator_id::text,true); PERFORM set_config('d.partial',partial::text,true);
  PERFORM set_config('d.cfdi',cfdi::text,true); PERFORM set_config('d.cancelled',cancelled::text,true);
  PERFORM set_config('d.doc',doc::text,true); PERFORM set_config('d.ar',receivable::text,true);
@@ -116,17 +130,17 @@ CREATE FUNCTION pg_temp.id(name text) RETURNS uuid LANGUAGE sql STABLE AS $$
  SELECT current_setting('d.'||name)::uuid
 $$;
 CREATE FUNCTION pg_temp.link(invoice text,names text[],xml_base64 text DEFAULT current_setting('d.xml')) RETURNS jsonb LANGUAGE sql AS $$
- SELECT public.rpc_delivery_link_issued_income(pg_temp.id('t'),pg_temp.id(invoice),
-  ARRAY(SELECT pg_temp.id(name) FROM unnest(names) AS items(name)),xml_base64)
+ SELECT public.rpc_delivery_confirm_income_links(pg_temp.id('t'),pg_temp.id(invoice),
+  ARRAY(SELECT pg_temp.id(name) FROM unnest(names) AS items(name)),xml_base64,0)
 $$;
 CREATE FUNCTION pg_temp.review(names text[], invoice text DEFAULT 'cfdi') RETURNS jsonb LANGUAGE sql AS $$
  SELECT public.rpc_delivery_review_issued_income(pg_temp.id('t'),pg_temp.id(invoice),names,
   CASE WHEN names IS NOT NULL THEN current_setting('d.xml') END)
 $$;
 CREATE FUNCTION pg_temp.confirm_review(items jsonb) RETURNS jsonb LANGUAGE sql AS $$
- SELECT public.rpc_delivery_link_issued_income(pg_temp.id('t'),pg_temp.id('cfdi'),
+ SELECT public.rpc_delivery_confirm_income_links(pg_temp.id('t'),pg_temp.id('cfdi'),
   ARRAY(SELECT (item->>'operation_id')::uuid FROM jsonb_array_elements(items->'results') item WHERE item->>'status'='ready'),
-  current_setting('d.xml'))
+  current_setting('d.xml'),(items->>'revision')::bigint)
 $$;
 CREATE FUNCTION pg_temp.close_operation(name text) RETURNS jsonb LANGUAGE sql AS $$
  SELECT public.rpc_delivery_operation_action(pg_temp.id('t'),pg_temp.id(name),'transition','{"to_status":"closed"}',
@@ -138,7 +152,8 @@ BEGIN
  PERFORM pg_temp.ok(true,label);
 END $$;
 
-SELECT pg_temp.ok(has_function_privilege('authenticated','public.rpc_delivery_link_issued_income(uuid,uuid,uuid[],text)','EXECUTE')
+-- MULTIFOLIO_FIXTURE_END
+SELECT pg_temp.ok(NOT has_function_privilege('authenticated','public.rpc_delivery_link_issued_income(uuid,uuid,uuid[],text)','EXECUTE')
  AND NOT has_function_privilege('anon','public.rpc_delivery_link_issued_income(uuid,uuid,uuid[],text)','EXECUTE')
  AND NOT has_function_privilege('service_role','public.rpc_delivery_link_issued_income(uuid,uuid,uuid[],text)','EXECUTE')
  AND has_function_privilege('authenticated','public.rpc_delivery_review_issued_income(uuid,uuid,text[],text)','EXECUTE')
@@ -155,10 +170,10 @@ SELECT pg_temp.actor(pg_temp.id('partial'),pg_temp.id('a'));
 SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a1','a2']),'{"error":"unauthorized"}','finance role and write alone insufficient');
 SELECT pg_temp.expect(pg_temp.review(NULL),'{"error":"unauthorized"}','finance role and write cannot read link context');
 SELECT pg_temp.actor(pg_temp.id('u'),pg_temp.id('a'));
-SELECT pg_temp.expect(pg_temp.link('cancelled',ARRAY['a1','a2']),'{"error":"invoice_not_issued"}','cancelled invoice rejected');
-SELECT pg_temp.expect(pg_temp.review(NULL,'cancelled'),'{"error":"invoice_not_issued"}','cancelled invoice cannot be selected for linking');
+SELECT pg_temp.expect(pg_temp.link('cancelled',ARRAY['a1','a2']),'{"error":"multifolio_under_review"}','cancelled invoice rejected');
+SELECT pg_temp.expect(pg_temp.review(NULL,'cancelled'),'{"error":"multifolio_under_review"}','cancelled invoice cannot be selected for linking');
 SELECT pg_temp.expect(pg_temp.review(NULL),jsonb_build_object('xml_file_id',pg_temp.id('f')),'eligible invoice returns authorized XML identity');
-SELECT pg_temp.ok(pg_temp.review(NULL)->'linked_folios'='[]'::jsonb,'empty prior links read before confirmation');
+SELECT pg_temp.ok(pg_temp.review(NULL)->'links'='[]'::jsonb,'empty prior links read before confirmation');
 SELECT pg_temp.expect(public.rpc_get_fiscal_readiness(pg_temp.id('cfdi')),'{"fiscal_status":"stamped"}',
  'existing Facturacion detail recognises this invoice as emitted');
 SELECT pg_temp.expect(public.rpc_delivery_file_download(pg_temp.id('t'),pg_temp.id('f')),
@@ -169,15 +184,15 @@ END $$;
 SELECT pg_temp.ok(current_setting('d.review')::jsonb->'results'=jsonb_build_array(
  jsonb_build_object('folio','A1','operation_id',pg_temp.id('a1'),'status','ready','reason',NULL),
  jsonb_build_object('folio','A2','operation_id',pg_temp.id('a2'),'status','ready','reason',NULL),
- jsonb_build_object('folio','A10','operation_id',NULL,'status','rejected','reason','folio_missing_from_invoice'),
+ jsonb_build_object('folio','A10','operation_id',NULL,'status','rejected','reason','operation_customer_mismatch'),
  jsonb_build_object('folio','B1','operation_id',NULL,'status','rejected','reason','folio_not_available'),
  jsonb_build_object('folio','A3','operation_id',NULL,'status','rejected','reason','operation_not_delivered'),
  jsonb_build_object('folio','A4','operation_id',NULL,'status','rejected','reason','billing_link_conflict'),
- jsonb_build_object('folio','a1','operation_id',NULL,'status','rejected','reason','folio_missing_from_invoice'),
+ jsonb_build_object('folio','a1','operation_id',NULL,'status','rejected','reason','operation_customer_mismatch'),
  jsonb_build_object('folio',' A1','operation_id',NULL,'status','rejected','reason','folio_not_available')
- ),'review lists exact accepted folios and every denial without disclosing other-company IDs');
-SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a1','b1']),'{"error":"unauthorized"}','other company denied even with folio in XML');
-SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a1','a10']),'{"error":"folio_missing_from_invoice"}','description or prefix is not exact folio evidence');
+ ),'review lists eligible folios without XML concept numbers and every denial without disclosing other-company IDs');
+SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a1','b1']),'{"error":"unauthorized"}','other company denied');
+SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a1','a10']),'{"error":"operation_customer_mismatch"}','wrong customer in same company denied');
 SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a1','a1']),'{"error":"invalid_payload"}','duplicate selection rejected');
 SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a1','a2'],encode(convert_to('<altered/>','UTF8'),'base64')),
  '{"error":"xml_integrity_mismatch"}','substituted XML rejected');
@@ -208,18 +223,57 @@ SELECT pg_temp.expect(pg_temp.confirm_review(current_setting('d.review')::jsonb)
  'confirm links only the two ready operations from mixed review');
 RESET ROLE;
 SET LOCAL ROLE authenticated;
-SELECT pg_temp.ok(pg_temp.review(NULL)->'linked_folios'='["A1","A2"]'::jsonb,
+SELECT pg_temp.ok(pg_temp.review(NULL)->'links' @> '[{"folio":"A1"},{"folio":"A2"}]'::jsonb,
  'fresh invoice context reloads the two persisted folios without XML or review state');
 SELECT pg_temp.ok((pg_temp.review(ARRAY['A1','A2'])->'results') @> '[{"folio":"A1","status":"already_linked"},{"folio":"A2","status":"already_linked"}]'::jsonb,
  'review after reload distinguishes the existing links');
 SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a2','a1']),'{"success":true,"linked_count":0}','retry is idempotent');
+SAVEPOINT annex_failure;
+RESET ROLE;
+UPDATE private.multifolio_revisions SET details=jsonb_set(details,'{company}',to_jsonb(chr(128512)))
+ WHERE cfdi_id=pg_temp.id('cfdi') AND revision=1;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')),
+ '{"error":"annex_generation_failed"}','failed PDF rendering remains a retryable error');
+RESET ROLE;
+SELECT pg_temp.ok((SELECT count(*)=2 FROM public.operation_billing WHERE linked_cfdi_id=pg_temp.id('cfdi') AND status='issued')
+ AND (SELECT pdf IS NULL FROM private.multifolio_revisions WHERE cfdi_id=pg_temp.id('cfdi') AND revision=1),
+ 'failed rendering preserves the links and stores no partial PDF');
+ROLLBACK TO SAVEPOINT annex_failure;
+RELEASE SAVEPOINT annex_failure;
+SELECT pg_temp.ok(left(convert_from(decode(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi'))->>'pdf_base64','base64'),'UTF8'),8)='%PDF-1.4','private annex is a PDF');
+SELECT pg_temp.ok(convert_from(decode(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi'))->>'pdf_base64','base64'),'UTF8')
+ LIKE '%<4131> Tj%<4132> Tj%','annex contains both operation references');
+SELECT pg_temp.ok(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')) =
+ public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')),'download is idempotent');
+SELECT pg_temp.actor(pg_temp.id('partial'),pg_temp.id('b'));
+SELECT pg_temp.expect(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')),
+ '{"error":"unauthorized"}','full Finance user from a different company cannot download annex');
+SELECT pg_temp.actor(pg_temp.id('u'),pg_temp.id('a'));
+SELECT pg_temp.expect(public.rpc_delivery_correct_income_link(pg_temp.id('t'),pg_temp.id('cfdi'),pg_temp.id('a2'),
+ ARRAY[]::uuid[],'synthetic correction',current_setting('d.xml'),0),'{"error":"stale_multifolio_revision"}','stale correction denied');
+SAVEPOINT valid_correction;
+SELECT pg_temp.expect(public.rpc_delivery_correct_income_link(pg_temp.id('t'),pg_temp.id('cfdi'),pg_temp.id('a2'),
+ ARRAY[]::uuid[],'synthetic correction',current_setting('d.xml'),1),'{"success":true,"revision":2}','unpaid delivered folio corrected');
+SELECT pg_temp.ok((pg_temp.review(NULL)->'links') @> '[{"folio":"A1"}]' AND jsonb_array_length(pg_temp.review(NULL)->'links')=1,'other folio remains linked');
+SELECT pg_temp.expect(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi'),1),'{"revision":1}','old annex revision still private and available');
+ROLLBACK TO SAVEPOINT valid_correction;
+RELEASE SAVEPOINT valid_correction;
 SELECT pg_temp.actor(pg_temp.id('operator'),pg_temp.id('a'));
 SELECT pg_temp.expect(pg_temp.close_operation('a1'),'{"success":true}','first folio closes through normal workflow');
 SELECT pg_temp.expect(pg_temp.close_operation('a2'),'{"success":true}','second folio closes through normal workflow');
+SELECT pg_temp.expect(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')),'{"error":"unauthorized"}','operator denied annex');
 SELECT pg_temp.ok(NOT(public.rpc_delivery_operational_billing(pg_temp.id('t'),pg_temp.id('a1'))
  ?| ARRAY['billing_reference','linked_cfdi_id','amount','finance_invoice_id']),'operator billing status does not expose invoice or amount');
 SELECT pg_temp.actor(pg_temp.id('u'),pg_temp.id('a'));
 SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a1','a2']),'{"success":true,"linked_count":0}','retry after normal close is idempotent');
+SELECT pg_temp.ok((SELECT sum((row->>'billed')::int)=2 AND sum((row->>'closed')::int)=2
+ FROM jsonb_array_elements(public.rpc_reports_tanda1(pg_temp.id('t'),NULL,NULL)->'weekly') row),
+ 'Tanda 1 counts the two operations once each');
+SELECT pg_temp.ok((WITH results AS (
+ SELECT public.rpc_list_finance_invoices(pg_temp.id('t'),'{"search":"MULTIFOLIO-AR","direction":"ar","currency":"MXN","limit":200}'::jsonb) listed)
+ SELECT jsonb_array_length(listed->'items')=1 AND (listed->'items'->0->>'amount')::numeric=116 FROM results),
+ 'Finance view and CSV data source return the single canonical receivable at its original amount');
 RESET ROLE;
 SELECT pg_temp.ok((SELECT count(*)=2 AND bool_and(status='issued' AND linked_cfdi_id=pg_temp.id('cfdi')
  AND issued_by=pg_temp.id('u') AND NOT admin_close_override) FROM public.operation_billing WHERE tenant_id=pg_temp.id('t') AND status='issued'),
@@ -232,11 +286,87 @@ SELECT pg_temp.ok((SELECT count(*)=1 AND bool_and(id=pg_temp.id('doc') AND total
  FROM public.billing_documents WHERE tenant_id=pg_temp.id('t')),'one original income document and no supplier document');
 SELECT pg_temp.ok((SELECT count(*)=1 AND bool_and(id=pg_temp.id('ar') AND direction='ar' AND amount=116 AND status='open')
  FROM public.finance_invoices WHERE tenant_id=pg_temp.id('t')),'one original balance and no payables');
-SELECT pg_temp.ok(NOT EXISTS(SELECT FROM public.finance_payments WHERE tenant_id=pg_temp.id('t')),'no payments posted');
+SELECT pg_temp.ok(NOT EXISTS(SELECT FROM public.finance_payments WHERE tenant_id=pg_temp.id('t')),'linking and closing post no payments');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect(public.rpc_delivery_record_receivable_payment(pg_temp.id('t'),jsonb_build_object(
+ 'invoice_id',pg_temp.id('ar'),'amount',16,'currency','MXN','method','transfer')),'{"success":true}','authorized collection posts one partial payment');
+SELECT pg_temp.expect(public.rpc_delivery_correct_income_link(pg_temp.id('t'),pg_temp.id('cfdi'),pg_temp.id('a2'),
+ ARRAY[]::uuid[],'accounting follow-up',current_setting('d.xml'),1),'{"success":true,"under_review":true}','closed and collected invoice opens review without unlinking');
+SELECT pg_temp.expect(public.rpc_delivery_income_accounting_review(pg_temp.id('t'),pg_temp.id('cfdi')),'{"pending":true}','review reached from Billing');
+SELECT pg_temp.expect(public.rpc_delivery_record_receivable_payment(pg_temp.id('t'),jsonb_build_object(
+ 'invoice_id',pg_temp.id('ar'),'amount',1,'currency','MXN','method','transfer')),'{"error":"multifolio_under_review"}','no new payment while under review');
+SELECT pg_temp.expect(public.rpc_delivery_resolve_income_review(pg_temp.id('t'),pg_temp.id('cfdi'),NULL,NULL,'synthetic resolution without ledger changes'),
+ '{"success":true}','explicit reconciliation completes review');
+RESET ROLE;
+UPDATE public.billing_cfdis SET fiscal_status='cancellation_requested' WHERE id=pg_temp.id('cfdi');
+UPDATE public.billing_cfdis SET fiscal_status='cancelled',status='cancelado',fiscal_cancelled_at=now()
+ WHERE id=pg_temp.id('cfdi');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect(public.rpc_delivery_income_accounting_review(pg_temp.id('t'),pg_temp.id('cfdi')),'{"pending":true,"reason":"cfdi_cancelled"}',
+ 'confirmed cancellation reopens accounting review');
+SELECT pg_temp.expect(public.rpc_delivery_record_receivable_payment(pg_temp.id('t'),jsonb_build_object(
+ 'invoice_id',pg_temp.id('ar'),'amount',1,'currency','MXN','method','transfer')),'{"error":"multifolio_under_review"}','collection is blocked after confirmed cancellation');
+RESET ROLE;
+SELECT pg_temp.ok((SELECT count(*)=1 AND sum(amount)=16 FROM public.finance_payments WHERE tenant_id=pg_temp.id('t') AND invoice_id=pg_temp.id('ar')),
+ 'original payment is retained exactly once');
+SELECT pg_temp.ok((SELECT amount=116 AND status='open' FROM public.finance_invoices WHERE id=pg_temp.id('ar')),
+ 'no automatic balance adjustment or new receivable');
+SELECT pg_temp.ok((SELECT count(*)=3 FROM private.multifolio_review_events WHERE cfdi_id=pg_temp.id('cfdi')),
+ 'initial review, resolution and cancellation preserve separate audit events');
 SELECT pg_temp.ok((SELECT count(*)=2 AND count(DISTINCT entity_id)=2 AND bool_and(
  entity_id IN(pg_temp.id('a1'),pg_temp.id('a2')) AND actor_user_id=pg_temp.id('u')
  AND metadata=jsonb_build_object('cfdi_id',pg_temp.id('cfdi'),'finance_invoice_id',pg_temp.id('ar')))
  FROM public.audit_log WHERE tenant_id=pg_temp.id('t') AND action='operation_income_invoice_linked'),'one audit per folio with actor and canonical references');
+-- A reconciled replacement keeps the canonical receivable and its payment.
+DO $replacement$
+DECLARE t uuid:=pg_temp.id('t'); c uuid:=pg_temp.id('a'); u uuid:=pg_temp.id('u');
+ old_f public.billing_cfdis%ROWTYPE; customer uuid; doc uuid; f uuid; next_f uuid;
+ event uuid; next_uuid uuid:=gen_random_uuid(); bytes bytea;
+BEGIN
+ SELECT * INTO old_f FROM public.billing_cfdis WHERE id=pg_temp.id('cfdi');
+ SELECT customer_id INTO customer FROM public.finance_invoices WHERE id=pg_temp.id('ar');
+ INSERT INTO public.billing_cfdis(tenant_id,uuid,rfc_emisor,rfc_receptor,subtotal,total,status,issued_at,fiscal_status,fiscal_stamped_at)
+ VALUES(t,next_uuid::text,old_f.rfc_emisor,old_f.rfc_receptor,100,116,'timbrado',now(),'stamped',now()) RETURNING id INTO next_f;
+ INSERT INTO private.delivery_classification_events(tenant_id,entity_table,entity_id,company_id,evidence_reference,recorded_by)
+ VALUES(t,'billing_cfdis',next_f,c,'synthetic-only',u) RETURNING id INTO event;
+ UPDATE public.billing_cfdis SET company_id=c,company_classification_status='resolved',company_classification_event_id=event WHERE id=next_f;
+ bytes:=convert_to(format(
+ '<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" Version="4.0" TipoDeComprobante="I" Moneda="MXN" Total="116.00">
+  <cfdi:CfdiRelacionados TipoRelacion="04"><cfdi:CfdiRelacionado UUID="%s"/></cfdi:CfdiRelacionados>
+  <cfdi:Emisor Rfc="%s"/><cfdi:Receptor Rfc="%s"/><cfdi:Complemento><tfd:TimbreFiscalDigital UUID="%s"/></cfdi:Complemento>
+ </cfdi:Comprobante>',old_f.uuid,old_f.rfc_emisor,old_f.rfc_receptor,next_uuid),'UTF8');
+ INSERT INTO public.document_files(tenant_id,storage_bucket,storage_path,file_name,mime_type,size_bytes,checksum_sha256,
+  file_kind,source_module,source_entity_type,source_entity_id,status)
+ VALUES(t,'tenant-documents',t||'/billing/'||next_f||'/synthetic.xml','synthetic.xml','application/xml',octet_length(bytes),
+  encode(sha256(bytes),'hex'),'fiscal_xml','billing','billing_cfdi',next_f,'active') RETURNING id INTO f;
+ INSERT INTO private.delivery_classification_events(tenant_id,entity_table,entity_id,company_id,access_class,evidence_reference,recorded_by)
+ VALUES(t,'document_files',f,c,'financial','synthetic-only',u) RETURNING id INTO event;
+ UPDATE public.document_files SET company_id=c,company_classification_status='resolved',company_classification_event_id=event,access_class='financial' WHERE id=f;
+ UPDATE public.billing_cfdis SET xml_document_file_id=f WHERE id=next_f;
+ INSERT INTO public.billing_documents(tenant_id,customer_id,linked_cfdi_id,status,subtotal,total,created_by)
+ VALUES(t,customer,next_f,'stamped',100,116,u) RETURNING id INTO doc;
+ PERFORM pg_temp.resolve('billing_documents',doc,c);
+ UPDATE public.finance_invoices SET linked_cfdi_id=next_f,billing_document_id=doc WHERE id=pg_temp.id('ar');
+ PERFORM set_config('d.replacement',next_f::text,true);
+ PERFORM set_config('d.replacement_uuid',next_uuid::text,true);
+ PERFORM set_config('d.replacement_xml',encode(bytes,'base64'),true);
+END $replacement$;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect(public.rpc_delivery_find_income_replacement(pg_temp.id('t'),pg_temp.id('cfdi'),pg_temp.id('replacement_uuid')),
+ jsonb_build_object('id',pg_temp.id('replacement')),'substitute located by its scoped fiscal UUID');
+SELECT pg_temp.expect(public.rpc_delivery_resolve_income_review(pg_temp.id('t'),pg_temp.id('cfdi'),pg_temp.id('replacement'),
+ current_setting('d.xml'),'synthetic reconciled substitution'),'{"error":"xml_integrity_mismatch"}','original XML cannot stand in for the substitute');
+SELECT pg_temp.expect(public.rpc_delivery_resolve_income_review(pg_temp.id('t'),pg_temp.id('cfdi'),pg_temp.id('replacement'),
+ current_setting('d.replacement_xml'),'synthetic reconciled substitution'),'{"success":true}','verified substitute recorded after accounting reconciliation');
+SELECT pg_temp.expect(public.rpc_delivery_resolve_income_review(pg_temp.id('t'),pg_temp.id('cfdi'),pg_temp.id('replacement'),
+ current_setting('d.replacement_xml'),'synthetic reconciled substitution'),'{"success":true}','substitution retry is idempotent');
+RESET ROLE;
+SELECT pg_temp.ok((SELECT count(*)=1 AND sum(amount)=116 FROM public.finance_invoices WHERE tenant_id=pg_temp.id('t'))
+ AND (SELECT count(*)=1 AND sum(amount)=16 FROM public.finance_payments WHERE invoice_id=pg_temp.id('ar')),
+ 'the substitute adds neither receivables nor payments');
+SELECT pg_temp.ok((SELECT count(*)=4 FROM private.multifolio_review_events WHERE cfdi_id=pg_temp.id('cfdi'))
+ AND (SELECT count(*)=2 FROM public.operation_billing WHERE tenant_id=pg_temp.id('t') AND linked_cfdi_id=pg_temp.id('cfdi') AND status='issued'),
+ 'substitution retains the original operational links and adds one review event');
 SELECT 'BILLING_MULTIFOLIO_ASSERTIONS='||current_setting('d.assertions');
 ROLLBACK;
 DO $$ BEGIN

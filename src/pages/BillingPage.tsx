@@ -83,9 +83,11 @@ const BillingPage = () => {
         if (state.phase !== 'ready' || state.mode !== 'company' || state.tenantId !== activeTenant ||
             state.selectedIds.length !== 1 || (role !== 'admin' && role !== 'finance')) return null;
         const company = state.companies.find(({ id }) => id === state.selectedIds[0]);
-        return company?.capabilities.includes('financial.full.read') && company.capabilities.includes('finance.write')
-            ? company.id : null;
+        return company?.capabilities.includes('financial.full.read') ? company : null;
     });
+    const canManageIncomeLinks = incomeLinkCompany?.capabilities.includes('finance.write') === true
+        && incomeLinkCompany.capabilities.includes('billing.multifolio.link');
+    const canDownloadIncomeAnnex = incomeLinkCompany?.capabilities.includes('billing.document.read') === true;
 
     const requestedView = searchParams.get('view');
     const activeView: BillingView = isBillingView(requestedView) ? requestedView : 'all';
@@ -444,9 +446,12 @@ const BillingPage = () => {
                                         ))}
                                     </dl>
 
-                                    {activeTenant && incomeLinkCompany && fiscalReadiness?.fiscal_status === 'stamped' && (
-                                        <div key={`${activeTenant}:${incomeLinkCompany}:${selectedCfdiId}`}>
-                                            <IssuedIncomeLinks tenantId={activeTenant} cfdiId={selectedCfdiId} />
+                                    {activeTenant && incomeLinkCompany && (canManageIncomeLinks || canDownloadIncomeAnnex)
+                                        && ['stamped', 'cancelled', 'cancellation_requested', 'cancellation_rejected']
+                                            .includes(fiscalReadiness?.fiscal_status ?? '') && (
+                                        <div key={`${activeTenant}:${incomeLinkCompany.id}:${selectedCfdiId}`}>
+                                            <IssuedIncomeLinks tenantId={activeTenant} cfdiId={selectedCfdiId}
+                                                canManage={canManageIncomeLinks} canDownload={canDownloadIncomeAnnex} />
                                         </div>
                                     )}
 
