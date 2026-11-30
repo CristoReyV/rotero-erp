@@ -324,7 +324,7 @@ export async function executeFiscal(
             if (!providerId) throw new FiscalFailure('missing_provider_id', undefined, true);
             await save('identified', { provider_document_id: providerId });
         } else if (!providerId) {
-            providerId = await adapter.find(payload.Folio, payload.Date, payload.Issuer.Rfc);
+            providerId = await adapter.find(payload.Folio, payload.Date, payload.Issuer.Rfc, payload.Serie);
             if (!providerId) {
                 await save('release');
                 return {

@@ -8,6 +8,8 @@ import type {
 } from './fiscal-provider.ts';
 
 export const SANDBOX = 'https://apisandbox.facturama.mx';
+const PRODUCTION = 'https://api.facturama.mx';
+const fiscalUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const ACK_RECOVERY_PENDING_MESSAGE =
     'El proveedor no ofrece acuse XML de la factura; usa el acuse PDF sandbox.';
 export const TEST_ISSUER = Object.freeze({
@@ -54,18 +56,31 @@ export async function sha256(value: string | Uint8Array): Promise<string> {
         (n) => n.toString(16).padStart(2, '0'),
     ).join('');
 }
-export function validatePayload(p: Json): void {
+export interface ApprovedFacturamaIdentity {
+    issuer: { Rfc: string; Name: string; FiscalRegime: string };
+    receiver: { Rfc: string; Name: string; FiscalRegime: string; TaxZipCode: string };
+    expeditionPlace: string;
+    series: string;
+}
+
+export function validatePayload(p: Json, identity?: ApprovedFacturamaIdentity): void {
+    const issuer = identity?.issuer ?? TEST_ISSUER;
+    const receiver = identity?.receiver ?? {
+        Rfc: 'URE180429TM6', Name: 'UNIVERSIDAD ROBOTICA ESPAÑOLA', FiscalRegime: '601', TaxZipCode: '86991',
+    };
     if (
-        !p || p.Issuer?.Rfc !== TEST_ISSUER.Rfc || p.Issuer?.Name !== TEST_ISSUER.Name ||
-        p.Issuer?.FiscalRegime !== '601'
-    ) throw new FiscalFailure('test_issuer_required');
+        !p || p.Issuer?.Rfc !== issuer.Rfc || p.Issuer?.Name !== issuer.Name ||
+        p.Issuer?.FiscalRegime !== issuer.FiscalRegime
+    ) throw new FiscalFailure(identity ? 'authorized_issuer_required' : 'test_issuer_required');
     if (
-        p.Receiver?.Rfc !== 'URE180429TM6' || p.Receiver?.Name !== 'UNIVERSIDAD ROBOTICA ESPAÑOLA' ||
-        p.Receiver?.FiscalRegime !== '601' || p.Receiver?.TaxZipCode !== '86991'
-    ) throw new FiscalFailure('test_receiver_required');
+        p.Receiver?.Rfc !== receiver.Rfc || p.Receiver?.Name !== receiver.Name ||
+        p.Receiver?.FiscalRegime !== receiver.FiscalRegime || p.Receiver?.TaxZipCode !== receiver.TaxZipCode
+    ) throw new FiscalFailure(identity ? 'authorized_receiver_required' : 'test_receiver_required');
     if (
-        !/^[A-Z0-9-]{1,40}$/.test(p.Folio) || !/^QA[A-Z0-9]{1,8}$/.test(p.Serie) ||
-        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(p.Date) || p.ExpeditionPlace !== '42501'
+        !/^[A-Z0-9-]{1,40}$/.test(p.Folio) ||
+        !(identity ? /^[A-Z0-9]{1,25}$/.test(p.Serie) && p.Serie === identity.series : /^QA[A-Z0-9]{1,8}$/.test(p.Serie)) ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(p.Date) ||
+        p.ExpeditionPlace !== (identity?.expeditionPlace ?? '42501')
     ) throw new FiscalFailure('invalid_identity');
     if (
         Object.keys(p).some((k) =>
@@ -84,9 +99,15 @@ export function validatePayload(p: Json): void {
                 'Receiver',
                 'Items',
                 'Complemento',
+                'Relations',
             ].includes(k)
         )
     ) throw new FiscalFailure('unsupported_field');
+    if (p.Relations !== undefined && (
+        p.CfdiType !== 'I' || p.Relations?.Type !== '04' ||
+        !Array.isArray(p.Relations.Cfdis) || p.Relations.Cfdis.length !== 1 ||
+        !fiscalUuid.test(p.Relations.Cfdis[0]?.Uuid ?? '')
+    )) throw new FiscalFailure('invalid_substitution');
     if (p.CfdiType === 'I') {
         if (
             p.Currency !== 'MXN' || p.PaymentMethod !== 'PPD' || p.PaymentForm !== '99' ||
@@ -120,7 +141,7 @@ export function validatePayload(p: Json): void {
         ) throw new FiscalFailure('invalid_payment');
         for (const d of payment.RelatedDocuments) {
             if (
-                !/^[0-9a-f-]{36}$/i.test(d.Uuid) || seen.has(d.Uuid.toLowerCase()) || d.Currency !== 'MXN' ||
+                !fiscalUuid.test(d.Uuid) || seen.has(d.Uuid.toLowerCase()) || d.Currency !== 'MXN' ||
                 d.TaxObject !== '02' || !Number.isSafeInteger(d.PartialityNumber) || d.PartialityNumber < 1
             ) throw new FiscalFailure('invalid_application');
             seen.add(d.Uuid.toLowerCase());
@@ -198,6 +219,15 @@ export function verifyXml(
             root['@_Moneda'] !== 'MXN' || root['@_MetodoPago'] !== 'PPD' ||
             cents(root['@_SubTotal']) !== subtotal || cents(root['@_Total']) !== total
         ) throw new FiscalFailure('xml_amount_mismatch');
+        const includesRelation = Object.keys(root).some((key) => key.split(':').pop() === 'CfdiRelacionados');
+        if (includesRelation || payload.Relations) {
+            const related = one(root, 'CfdiRelacionados', CFDI, root);
+            const entry = one(related, 'CfdiRelacionado', CFDI, { ...root, ...related });
+            if (related['@_TipoRelacion'] !== '04' || payload.Relations?.Type !== '04' ||
+                entry['@_UUID']?.toLowerCase() !== payload.Relations.Cfdis[0].Uuid.toLowerCase()) {
+                throw new FiscalFailure('xml_substitution_mismatch');
+            }
+        }
     } else {
         if (root['@_Moneda'] !== 'XXX' || cents(root['@_Total']) !== 0n || cents(root['@_SubTotal']) !== 0n) {
             throw new FiscalFailure('xml_amount_mismatch');
@@ -323,27 +353,38 @@ export function decodeCancellationPdf(data: Json): Uint8Array {
     return bytes;
 }
 
-export class FacturamaSandbox implements FiscalProviderAdapter {
+type FacturamaConfig = {
+    username: string;
+    password: string;
+    environment: string;
+    baseUrl?: string;
+    timeoutMs?: number;
+};
+
+class FacturamaTransport implements FiscalProviderAdapter {
     readonly providerCode = 'facturama';
-    readonly baseUrl = SANDBOX;
+    readonly #baseUrl: string;
+    readonly #identity?: ApprovedFacturamaIdentity;
+    readonly #environment: 'sandbox' | 'production';
     readonly #auth: string;
     constructor(
-        config: {
-            username: string;
-            password: string;
-            environment: string;
-            baseUrl?: string;
-            timeoutMs?: number;
-        },
-        private readonly transport: typeof fetch = fetch,
+        config: FacturamaConfig,
+        private readonly transport: typeof fetch,
+        identity?: ApprovedFacturamaIdentity,
     ) {
+        this.#environment = identity ? 'production' : 'sandbox';
+        this.#baseUrl = identity ? PRODUCTION : SANDBOX;
+        this.#identity = identity;
         if (
-            config.environment !== 'sandbox' || (config.baseUrl && config.baseUrl !== SANDBOX) ||
+            config.environment !== this.#environment || (config.baseUrl && config.baseUrl !== this.#baseUrl) ||
             !config.username || !config.password || config.username.includes(':')
-        ) throw new FiscalFailure('sandbox_configuration_required');
+        ) throw new FiscalFailure(identity ? 'production_configuration_required' : 'sandbox_configuration_required');
         this.#auth = 'Basic ' +
             btoa(String.fromCharCode(...new TextEncoder().encode(config.username + ':' + config.password)));
         this.timeout = config.timeoutMs ?? 25_000;
+    }
+    get baseUrl(): string {
+        return this.#baseUrl;
     }
     private readonly timeout: number;
     async request(method: string, path: string, body?: Json): Promise<Json> {
@@ -351,13 +392,14 @@ export class FacturamaSandbox implements FiscalProviderAdapter {
             !/^(?:\/api-lite\/4\/cfdis|\/api-lite\/csds|\/api-lite\/cfdis\/[A-Za-z0-9_-]+(?:\?motive=0[1-4](?:&uuidReplacement=[0-9a-f-]{36})?)?|\/cfdi\?type=issuedLite&page=\d+&folio=[A-Z0-9-]+|\/api\/Cfdi\/xml\/issuedLite\/[A-Za-z0-9_-]+|\/acuse\/pdf\/issuedLite\/[A-Za-z0-9_-]+)$/
                 .test(path) ||
             !['GET', 'POST', 'DELETE'].includes(method) ||
-            (method === 'POST' && !['/api-lite/4/cfdis', '/api-lite/csds'].includes(path)) ||
+            (method === 'POST' && !(path === '/api-lite/4/cfdis' ||
+                (this.#environment === 'sandbox' && path === '/api-lite/csds'))) ||
             (method === 'DELETE' && !/^\/api-lite\/cfdis\/[A-Za-z0-9_-]+\?motive=/.test(path))
         ) throw new FiscalFailure('forbidden_endpoint');
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(), this.timeout);
         const mutating = method !== 'GET';
         try {
-            const res = await this.transport(SANDBOX + path, {
+            const res = await this.transport(this.#baseUrl + path, {
                 method,
                 redirect: 'manual',
                 signal: controller.signal,
@@ -441,7 +483,7 @@ export class FacturamaSandbox implements FiscalProviderAdapter {
         await this.request('POST', '/api-lite/csds', csd);
     }
     async create(payload: Json): Promise<{ id: string; uuid?: string }> {
-        validatePayload(payload);
+        validatePayload(payload, this.#identity);
         const r = await this.request('POST', '/api-lite/4/cfdis', payload);
         if (!/^[A-Za-z0-9_-]{1,150}$/.test(r.Id ?? '')) {
             throw new FiscalFailure('invalid_provider_id', undefined, true);
@@ -463,14 +505,15 @@ export class FacturamaSandbox implements FiscalProviderAdapter {
             throw new FiscalFailure('invalid_artifact');
         }
     }
-    async find(folio: string, date: string, issuer: string): Promise<string | null> {
+    async find(folio: string, date: string, issuer: string, series?: string): Promise<string | null> {
         let found: string | null = null;
         for (let page = 0; page < 100; page++) {
             const rows = await this.request('GET', `/cfdi?type=issuedLite&page=${page}&folio=${folio}`);
             if (!Array.isArray(rows)) throw new FiscalFailure('reconciliation_incomplete');
             for (const row of rows) {
                 const d = await this.detail(row.Id);
-                if (String(d.Folio) === folio && d.Date === date && d.Issuer?.Rfc === issuer) {
+                if (String(d.Folio) === folio && d.Date === date && d.Issuer?.Rfc === issuer &&
+                    (!series || d.Serie === series)) {
                     if (found && found !== d.Id) throw new FiscalFailure('duplicate_provider_result');
                     found = d.Id;
                 }
@@ -492,7 +535,7 @@ export class FacturamaSandbox implements FiscalProviderAdapter {
         );
     }
     private assertRequest(r: FiscalCanonicalRequest): void {
-        if (r.environment !== 'sandbox') throw new FiscalFailure('production_disabled');
+        if (r.environment !== this.#environment) throw new FiscalFailure('fiscal_environment_mismatch');
     }
     async submit(r: FiscalCanonicalRequest): Promise<FiscalNormalizedResult> {
         this.assertRequest(r);
@@ -534,5 +577,17 @@ export class FacturamaSandbox implements FiscalProviderAdapter {
     }
     async getPdf(_r: FiscalCanonicalRequest): Promise<FiscalArtifact> {
         throw new FiscalFailure('artifact_unavailable');
+    }
+}
+
+export class FacturamaSandbox extends FacturamaTransport {
+    constructor(config: FacturamaConfig, transport: typeof fetch = fetch) {
+        super(config, transport);
+    }
+}
+
+export class FacturamaProduction extends FacturamaTransport {
+    constructor(config: FacturamaConfig, identity: ApprovedFacturamaIdentity, transport: typeof fetch = fetch) {
+        super(config, transport, identity);
     }
 }

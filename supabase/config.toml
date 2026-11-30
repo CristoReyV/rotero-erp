@@ -374,6 +374,10 @@ verify_jwt = false
 [functions.track-driver]
 verify_jwt = false
 
+[functions.fiscal-production]
+# The handler validates the user JWT with Auth for the approved project.
+verify_jwt = false
+
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 

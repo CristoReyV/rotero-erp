@@ -184,9 +184,12 @@ test('lost POST result: no blind retry, status reconciles and verifies found XML
             posts++;
             throw new Error('timeout');
         }
-        if (String(url).includes('?')) return Response.json([{ Id: 'reconciled-id' }]);
+        if (String(url).includes('?')) return Response.json([{ Id: 'other-series' }, { Id: 'reconciled-id' }]);
+        if (String(url).endsWith('/other-series')) {
+            return Response.json({ Id: 'other-series', Folio: p.Folio, Date: p.Date, Serie: 'QAOTHER', Issuer: TEST_ISSUER });
+        }
         if (String(url).includes('/api-lite/cfdis/')) {
-            return Response.json({ Id: 'reconciled-id', Folio: p.Folio, Date: p.Date, Issuer: TEST_ISSUER });
+            return Response.json({ Id: 'reconciled-id', Folio: p.Folio, Date: p.Date, Serie: p.Serie, Issuer: TEST_ISSUER });
         }
         return Response.json({ ContentEncoding: 'base64', Content: Buffer.from(xml()).toString('base64') });
     });
