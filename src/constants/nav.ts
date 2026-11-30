@@ -6,6 +6,10 @@ import {
     BarChart3,
     Settings,
     Files,
+    Boxes,
+    ClipboardCheck,
+    TriangleAlert,
+    Handshake,
 } from 'lucide-react';
 import type { Module } from '@/types/modules';
 
@@ -14,11 +18,16 @@ export interface NavItem {
     icon: typeof LayoutDashboard;
     label: string;
     module: Module;
+    capability?: string;
 }
 
 export const NAV_ITEMS: NavItem[] = [
     { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', module: 'dashboard' },
     { path: '/operations', icon: Truck, label: 'Operaciones', module: 'operations' },
+    { path: '/commercial', icon: Handshake, label: 'Comercial', module: 'commercial', capability: 'pipeline.read' },
+    { path: '/inventory', icon: Boxes, label: 'Inventarios', module: 'inventory', capability: 'inventory.read' },
+    { path: '/customs', icon: ClipboardCheck, label: 'Aduanas', module: 'customs', capability: 'customs.read' },
+    { path: '/claims', icon: TriangleAlert, label: 'Reclamaciones', module: 'claims', capability: 'claims.read' },
     { path: '/billing', icon: FileText, label: 'Facturación', module: 'billing' },
     { path: '/finance', icon: Wallet, label: 'Finanzas', module: 'finance' },
     { path: '/documents', icon: Files, label: 'Documentos', module: 'documents' },

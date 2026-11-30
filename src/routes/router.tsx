@@ -19,6 +19,7 @@ const SecurityAuditPage = lazy(() => import('@/pages/SecurityAuditPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const AutomationsPage = lazy(() => import('@/pages/AutomationsPage'));
 const LoginPage = lazy(() => import('@/pages/LoginPage'));
+const CompanyWorkflowsPage = lazy(() => import('@/pages/CompanyWorkflowsPage'));
 
 const page = (element: ReactNode) => (
     <Suspense fallback={<div className='p-10 text-center text-sm text-slate-400'>Cargando módulo…</div>}>
@@ -61,12 +62,17 @@ export const router = createBrowserRouter([
                                 ],
                             },
                             {
+                                element: <RoleGuard allowedRoles={['admin', 'operator']} />,
+                                children: [
+                                    { path: 'inventory', element: page(<CompanyWorkflowsPage module='inventory' />) },
+                                    { path: 'customs', element: page(<CompanyWorkflowsPage module='customs' />) },
+                                    { path: 'commercial', element: page(<CompanyWorkflowsPage module='commercial' />) },
+                                ],
+                            },
+                            {
                                 element: <RoleGuard allowedRoles={['admin']} />,
                                 children: [
-                                    { path: 'inventory', element: <p role="status">Inventarios está pendiente de autorización por empresa.</p> },
-                                    { path: 'customs', element: <p role="status">Aduanas está pendiente de autorización por empresa.</p> },
-                                    { path: 'commercial', element: <p role="status">Comercial está pendiente de autorización por empresa.</p> },
-                                    { path: 'claims', element: <p role="status">Reclamaciones está pendiente de autorización por empresa.</p> },
+                                    { path: 'claims', element: page(<CompanyWorkflowsPage module='claims' />) },
                                     { path: 'data', element: <p role="status">La importación de datos está pendiente de conciliación y aprobación.</p> },
                                     { path: 'tracking', element: <Navigate to='/operations' replace /> },
                                     {

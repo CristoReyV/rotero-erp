@@ -10,7 +10,7 @@ export type RoteroEnabledRole = (typeof ROTERO_ENABLED_ROLES)[number];
 
 /** Beta provisioning is manual and limited to the active deployment roles. */
 export const ROTERO_PROVISIONABLE_ROLES = ['admin', 'finance'] as const;
-const OPERATOR_COMPANY_MODULES: readonly Module[] = ['dashboard', 'operations', 'documents'];
+const OPERATOR_COMPANY_MODULES: readonly Module[] = ['dashboard', 'operations', 'documents', 'commercial', 'inventory', 'customs'];
 
 export const PRODUCT_ROLE_LABELS: Record<ProductRole, string> = {
     admin: 'Administrador',
