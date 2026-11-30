@@ -46,7 +46,8 @@ BEGIN
  INSERT INTO public.memberships(tenant_id,user_id,role)
  VALUES(t,operator_id,'operator'),(t,accountant,'finance'),(t,partial,'finance');
  INSERT INTO public.companies(tenant_id,display_name,legal_name,rfc_normalized,status)
- VALUES(t,'A','Synthetic A','AAA010101AA1','active') RETURNING id INTO a;
+ VALUES(t,'Synthetic Łukasz Dvořák 東京 '||repeat('大阪 ',36)||'END COMPANY',
+  'Synthetic A','AAA010101AA1','active') RETURNING id INTO a;
  INSERT INTO public.companies(tenant_id,display_name,legal_name,rfc_normalized,status)
  VALUES(t,'B','Synthetic B','BBB010101BB1','active') RETURNING id INTO b;
  INSERT INTO private.delivery_tenant_cutovers(tenant_id,enabled,approval_reference,approved_by)
@@ -82,8 +83,10 @@ BEGIN
  END LOOP;
  INSERT INTO public.operation_billing(tenant_id,operation_id,status) VALUES(t,current_setting('d.a2')::uuid,'draft');
 
- INSERT INTO public.billing_cfdis(tenant_id,uuid,rfc_emisor,rfc_receptor,subtotal,total,status,issued_at,fiscal_status,fiscal_stamped_at)
- VALUES(t,fiscal_uuid::text,'AAA010101AA1','CCC010101CC1',100,116,'timbrado',now(),'stamped',now()) RETURNING id INTO cfdi;
+ INSERT INTO public.billing_cfdis(tenant_id,uuid,rfc_emisor,rfc_receptor,receptor_name,subtotal,total,status,issued_at,fiscal_status,fiscal_stamped_at)
+ VALUES(t,fiscal_uuid::text,'AAA010101AA1','CCC010101CC1',
+  'Synthetic Łukasz Dvořák 東京 '||chr(131072)||' '||repeat('測',110)||' END CUSTOMER',
+  100,116,'timbrado',now(),'stamped',now()) RETURNING id INTO cfdi;
  INSERT INTO public.billing_cfdis(tenant_id,uuid,rfc_emisor,rfc_receptor,subtotal,total,status,issued_at,fiscal_status,fiscal_stamped_at,fiscal_cancelled_at)
  VALUES(t,gen_random_uuid()::text,'AAA010101AA1','CCC010101CC1',100,116,'cancelado',now(),'cancelled',now(),now()) RETURNING id INTO cancelled;
  FOR op IN SELECT id FROM public.billing_cfdis WHERE id IN(cfdi,cancelled) LOOP
@@ -228,24 +231,82 @@ SELECT pg_temp.ok(pg_temp.review(NULL)->'links' @> '[{"folio":"A1"},{"folio":"A2
 SELECT pg_temp.ok((pg_temp.review(ARRAY['A1','A2'])->'results') @> '[{"folio":"A1","status":"already_linked"},{"folio":"A2","status":"already_linked"}]'::jsonb,
  'review after reload distinguishes the existing links');
 SELECT pg_temp.expect(pg_temp.link('cfdi',ARRAY['a2','a1']),'{"success":true,"linked_count":0}','retry is idempotent');
-SAVEPOINT annex_failure;
 RESET ROLE;
-UPDATE private.multifolio_revisions SET details=jsonb_set(details,'{company}',to_jsonb(chr(128512)))
- WHERE cfdi_id=pg_temp.id('cfdi') AND revision=1;
+
+-- Read the glyphs actually drawn by Tj in each line, in PDF text order.
+CREATE FUNCTION pg_temp.annex_text(pdf text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE fonts jsonb := '{}'; glyphs jsonb; font text[]; glyph text[]; run text[];
+ code text; unicode_code int; cp int; offset_index int; words text := '';
+BEGIN
+ FOR font IN SELECT regexp_matches(pdf,'/F([0-9]+) ([0-9]+) 0 R','g') LOOP
+  IF fonts ? font[1] THEN CONTINUE; END IF;
+  code := substring(pdf FROM chr(10)||font[2]||' 0 obj'||chr(10)||'[^\n]+/ToUnicode ([0-9]+) 0 R');
+  glyphs := '{}';
+  FOR glyph IN SELECT regexp_matches(split_part(split_part(pdf,chr(10)||code||' 0 obj'||chr(10),2),'endobj',1),
+   '^<([a-f0-9]{2})> <([a-f0-9]{4,8})>$','gn') LOOP
+   unicode_code := ('x'||left(glyph[2],4))::bit(16)::int;
+   cp := CASE WHEN length(glyph[2])=4 THEN unicode_code ELSE
+    (unicode_code-55296)*1024+(('x'||right(glyph[2],4))::bit(16)::int-56320)+65536 END;
+   glyphs := glyphs||jsonb_build_object(glyph[1],chr(cp));
+  END LOOP;
+  fonts := fonts||jsonb_build_object(font[1],glyphs);
+ END LOOP;
+ FOR run IN SELECT regexp_matches(pdf,'/F([0-9]+) 11 Tf <([a-f0-9]+)> Tj','g') LOOP
+  FOR offset_index IN 1..length(run[2]) BY 2 LOOP
+   words := words||(fonts->run[1]->>substring(run[2] FROM offset_index FOR 2));
+  END LOOP;
+ END LOOP;
+ RETURN words;
+END $$;
+CREATE FUNCTION pg_temp.annex_state() RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object(
+  'revisions',(SELECT jsonb_agg(to_jsonb(r)-'pdf' ORDER BY revision) FROM private.multifolio_revisions r WHERE cfdi_id=pg_temp.id('cfdi')),
+  'company',(SELECT to_jsonb(c) FROM public.companies c WHERE id=pg_temp.id('a')),
+  'links',(SELECT jsonb_agg(b ORDER BY operation_id) FROM public.operation_billing b WHERE tenant_id=pg_temp.id('t')),
+  'invoices',(SELECT jsonb_agg(i ORDER BY id) FROM public.finance_invoices i WHERE tenant_id=pg_temp.id('t')),
+  'payments',(SELECT jsonb_agg(p ORDER BY id) FROM public.finance_payments p WHERE tenant_id=pg_temp.id('t')),
+  'documents',(SELECT jsonb_agg(d ORDER BY id) FROM public.billing_documents d WHERE tenant_id=pg_temp.id('t')),
+  'cfdis',(SELECT jsonb_agg(f ORDER BY id) FROM public.billing_cfdis f WHERE tenant_id=pg_temp.id('t')),
+  'audit',(SELECT jsonb_agg(a ORDER BY id) FROM public.audit_log a WHERE tenant_id=pg_temp.id('t')))
+$$;
+SELECT pg_temp.ok((SELECT count(*)=1 AND count(pdf)=0 FROM private.multifolio_revisions WHERE cfdi_id=pg_temp.id('cfdi')),
+ 'one saved revision before first generation');
+SELECT set_config('d.annex_before',pg_temp.annex_state()::text,true) IS NOT NULL;
 SET LOCAL ROLE authenticated;
-SELECT pg_temp.expect(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')),
- '{"error":"annex_generation_failed"}','failed PDF rendering remains a retryable error');
+SELECT set_config('d.annex_first',
+ public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi'))::text,true) IS NOT NULL;
+SELECT set_config('d.annex_second',
+ public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi'),1)::text,true) IS NOT NULL;
 RESET ROLE;
-SELECT pg_temp.ok((SELECT count(*)=2 FROM public.operation_billing WHERE linked_cfdi_id=pg_temp.id('cfdi') AND status='issued')
- AND (SELECT pdf IS NULL FROM private.multifolio_revisions WHERE cfdi_id=pg_temp.id('cfdi') AND revision=1),
- 'failed rendering preserves the links and stores no partial PDF');
-ROLLBACK TO SAVEPOINT annex_failure;
-RELEASE SAVEPOINT annex_failure;
-SELECT pg_temp.ok(left(convert_from(decode(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi'))->>'pdf_base64','base64'),'UTF8'),8)='%PDF-1.4','private annex is a PDF');
-SELECT pg_temp.ok(convert_from(decode(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi'))->>'pdf_base64','base64'),'UTF8')
- LIKE '%<4131> Tj%<4132> Tj%','annex contains both operation references');
-SELECT pg_temp.ok(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')) =
- public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')),'download is idempotent');
+SELECT pg_temp.ok((current_setting('d.annex_first')::jsonb->>'revision')::int=1
+ AND current_setting('d.annex_first')::jsonb=current_setting('d.annex_second')::jsonb,
+ 'latest and pinned downloads return revision 1 and identical bytes');
+WITH downloads AS (
+ SELECT convert_from(decode(current_setting(key)::jsonb->>'pdf_base64','base64'),'UTF8') AS pdf
+ FROM unnest(ARRAY['d.annex_first','d.annex_second']) AS cases(key)
+), written AS (
+ SELECT details FROM private.multifolio_revisions WHERE cfdi_id=pg_temp.id('cfdi') AND revision=1
+)
+SELECT pg_temp.ok(count(*)=2 AND bool_and(left(pdf,8)='%PDF-1.4' AND
+ pg_temp.annex_text(pdf) LIKE ('%Empresa: '||(details->>'company')||'Cliente: '||(details->>'customer')
+  ||'Factura (serie y folio): %Revisión: 1Folios internos de operaciónA1A2')),
+ 'both downloads draw the complete saved Unicode names, revision and folios in order')
+FROM downloads CROSS JOIN written;
+SELECT pg_temp.ok(regexp_count(convert_from(decode(
+ current_setting('d.annex_first')::jsonb->>'pdf_base64','base64'),'UTF8'),'48 [0-9]+ Tm')>11,
+ 'long saved headers use extra lines within the page layout');
+SELECT pg_temp.ok((SELECT count(*)=1 AND count(pdf)=1 AND bool_and(
+ encode(pdf,'base64')=current_setting('d.annex_first')::jsonb->>'pdf_base64')
+ FROM private.multifolio_revisions WHERE cfdi_id=pg_temp.id('cfdi')),
+ 'exactly one stored PDF for the revision');
+SELECT pg_temp.ok(pg_temp.annex_state()=current_setting('d.annex_before')::jsonb,
+ 'generation and download leave the snapshot, links, original CFDI, document, balances, payments and audit unchanged');
+SELECT pg_temp.ok(NOT has_table_privilege('authenticated','private.multifolio_annex_glyphs','SELECT')
+ AND NOT has_table_privilege('authenticated','private.multifolio_annex_glyphs','UPDATE')
+ AND NOT has_function_privilege('authenticated','private.multifolio_render_pdf(jsonb,bigint)','EXECUTE'),
+ 'the glyph table and raw renderer remain private');
+SELECT 'BILLING_MULTIFOLIO_UNICODE_ANNEX=PASS';
+SET LOCAL ROLE authenticated;
 SELECT pg_temp.actor(pg_temp.id('partial'),pg_temp.id('b'));
 SELECT pg_temp.expect(public.rpc_delivery_download_income_annex(pg_temp.id('t'),pg_temp.id('cfdi')),
  '{"error":"unauthorized"}','full Finance user from a different company cannot download annex');
