@@ -14,9 +14,17 @@ sin clasificación siguen pendientes de conciliación.
 
 Las acciones se verificaron contra Postgres y Auth locales. Dos cuentas de empresas
 distintas comprobaron denegación en listado y mediante identificadores directos.
-Reclamaciones conserva el rol administrador junto con las capacidades de empresa
+Comercial y Reclamaciones conservan el rol administrador junto con las capacidades de empresa
 que exige el flujo existente. El cierre de Aduanas corresponde al expediente
 interno.
+
+La prueba repetible usa `supabase/tests/wls_company_workflows.browser-fixture.sql`
+y `scripts/codex/tests/wls-company-workflows.browser.mjs`. La primera sólo se
+ejecuta en la base local descartable con la bandera `wls_disposable`. La segunda
+acepta exclusivamente el frontend y la API de loopback, en los puertos 28786 y
+28787. El proceso del arnés recibe la contraseña sintética vía
+`WLS_LOCAL_TEST_PASSWORD`. La identidad de Auth local debe usar el emisor de
+pruebas indicado en el fixture.
 
 ## Función fiscal productiva
 

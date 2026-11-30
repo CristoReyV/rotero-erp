@@ -57,7 +57,8 @@ DECLARE
 BEGIN
  IF cap IS NULL OR NOT private.delivery_required(p_tenant_id)
   OR NOT private.multi05_has_company_capability(p_tenant_id,p_company_id,cap)
-  OR (p_module='claims' AND NOT private.f10_admin(p_tenant_id))
+  OR NOT public.tanda1_user_has_role(p_tenant_id,
+   CASE WHEN p_module IN ('commercial','claims') THEN ARRAY['admin'] ELSE ARRAY['admin','operator'] END)
  THEN RETURN jsonb_build_object('error','unauthorized'); END IF;
  IF search IS NULL OR length(search)>100 OR p_offset IS NULL OR p_offset<0 THEN
   RETURN jsonb_build_object('error','invalid_filters');
@@ -128,7 +129,8 @@ BEGIN
  IF actor IS NULL OR p_request_id IS NULL OR cap IS NULL OR NOT private.delivery_required(p_tenant_id)
   OR NOT private.multi05_has_company_capability(p_tenant_id,p_company_id,private.wls_module_read_cap(p_module))
   OR NOT private.multi05_has_company_capability(p_tenant_id,p_company_id,cap)
-  OR NOT public.tanda1_user_has_role(p_tenant_id,CASE WHEN p_module='claims' THEN ARRAY['admin'] ELSE ARRAY['admin','operator'] END)
+  OR NOT public.tanda1_user_has_role(p_tenant_id,
+   CASE WHEN p_module IN ('commercial','claims') THEN ARRAY['admin'] ELSE ARRAY['admin','operator'] END)
  THEN RETURN jsonb_build_object('error','unauthorized'); END IF;
  IF p_action IS NULL OR p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' OR length(p_payload::text)>24000 THEN
   RETURN jsonb_build_object('error','invalid_payload');

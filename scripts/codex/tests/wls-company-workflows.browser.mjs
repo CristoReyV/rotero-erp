@@ -200,6 +200,16 @@ try {
     }), 'not_found_or_unauthorized');
     console.log('PASS other company cannot list or change company A records');
     await b.context.close();
+
+    const operator = await login('operator');
+    await navigate(operator.page, 'inventory', 'Inventarios');
+    await operator.page.getByRole('button', { name: sku, exact: true }).waitFor();
+    assert.equal(await operator.page.getByRole('link', { name: 'Comercial', exact: true }).count(), 0);
+    assert.equal(await operator.page.getByRole('link', { name: 'Reclamaciones', exact: true }).count(), 0);
+    assert.equal(await readForbidden(operator.page, 'commercial', companyA), 'unauthorized');
+    assert.equal(await readForbidden(operator.page, 'claims', companyA), 'unauthorized');
+    console.log('PASS operator sees authorized stock, admin boundaries remain enforced');
+    await operator.context.close();
 } finally {
     await browser.close();
 }

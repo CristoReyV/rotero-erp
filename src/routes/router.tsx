@@ -66,12 +66,12 @@ export const router = createBrowserRouter([
                                 children: [
                                     { path: 'inventory', element: page(<CompanyWorkflowsPage module='inventory' />) },
                                     { path: 'customs', element: page(<CompanyWorkflowsPage module='customs' />) },
-                                    { path: 'commercial', element: page(<CompanyWorkflowsPage module='commercial' />) },
                                 ],
                             },
                             {
                                 element: <RoleGuard allowedRoles={['admin']} />,
                                 children: [
+                                    { path: 'commercial', element: page(<CompanyWorkflowsPage module='commercial' />) },
                                     { path: 'claims', element: page(<CompanyWorkflowsPage module='claims' />) },
                                     { path: 'data', element: <p role="status">La importación de datos está pendiente de conciliación y aprobación.</p> },
                                     { path: 'tracking', element: <Navigate to='/operations' replace /> },
