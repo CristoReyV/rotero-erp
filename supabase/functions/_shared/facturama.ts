@@ -145,12 +145,16 @@ function one(node: Json, local: string, uri: string, namespaces: Json): Json {
         keys.length !== 1 || !node[keys[0]] || Array.isArray(node[keys[0]]) ||
         typeof node[keys[0]] !== 'object'
     ) throw new FiscalFailure('invalid_xml_structure');
-    const key = keys[0], prefix = key.includes(':') ? key.split(':')[0] : '';
-    const child = node[key],
-        ns = child['@_xmlns' + (prefix ? ':' + prefix : '')] ??
-            namespaces['@_xmlns' + (prefix ? ':' + prefix : '')];
-    if (ns !== uri) throw new FiscalFailure('invalid_xml_namespace');
+    const key = keys[0], child = node[key];
+    requireNamespace(key, child, uri, namespaces);
     return child;
+}
+function requireNamespace(key: string, node: Json, uri: string, namespaces: Json): void {
+    const prefix = key.includes(':') ? key.split(':')[0] : '';
+    const attribute = prefix ? '@_xmlns:' + prefix : '@_xmlns';
+    if ((node[attribute] ?? namespaces[attribute]) !== uri) {
+        throw new FiscalFailure('invalid_xml_namespace');
+    }
 }
 const CFDI = 'http://www.sat.gob.mx/cfd/4',
     TFD = 'http://www.sat.gob.mx/TimbreFiscalDigital',
@@ -198,25 +202,35 @@ export function verifyXml(
         if (root['@_Moneda'] !== 'XXX' || cents(root['@_Total']) !== 0n || cents(root['@_SubTotal']) !== 0n) {
             throw new FiscalFailure('xml_amount_mismatch');
         }
+        const payment = payload.Complemento.Payments[0];
         const pagos = one(complement, 'Pagos', PAGOS, { ...root, ...complement }),
             pago = one(pagos, 'Pago', PAGOS, { ...root, ...complement, ...pagos });
         if (
-            pagos['@_Version'] !== '2.0' || pago['@_MonedaP'] !== 'MXN' ||
-            cents(pago['@_Monto']) !== cents(payload.Complemento.Payments[0].Amount)
+            pagos['@_Version'] !== '2.0' || pago['@_MonedaP'] !== payment.Currency ||
+            pago['@_FechaPago'] !== payment.Date || pago['@_FormaDePagoP'] !== payment.PaymentForm ||
+            cents(pago['@_Monto']) !== cents(payment.Amount)
         ) throw new FiscalFailure('xml_payment_mismatch');
-        const key = Object.keys(pago).find((k) => k.split(':').pop() === 'DoctoRelacionado');
-        const raw = key ? pago[key] : [], docs = Array.isArray(raw) ? raw : [raw];
-        if (docs.length !== payload.Complemento.Payments[0].RelatedDocuments.length) {
+        const namespaces = { ...root, ...complement, ...pagos, ...pago };
+        const docs = Object.keys(pago)
+            .filter((key) => !key.startsWith('@_') && key.split(':').pop() === 'DoctoRelacionado')
+            .flatMap((key) => {
+                const nodes = Array.isArray(pago[key]) ? pago[key] : [pago[key]];
+                for (const node of nodes) {
+                    if (!node || typeof node !== 'object') throw new FiscalFailure('invalid_xml_structure');
+                    requireNamespace(key, node, PAGOS, namespaces);
+                }
+                return nodes;
+            });
+        if (docs.length !== payment.RelatedDocuments.length) {
             throw new FiscalFailure('xml_application_mismatch');
         }
         const unique = new Set<string>();
         for (const d of docs) {
             const id = String(d['@_IdDocumento']).toLowerCase(),
-                e = payload.Complemento.Payments[0].RelatedDocuments.find((x: Json) =>
-                    x.Uuid.toLowerCase() === id
-                );
+                e = payment.RelatedDocuments.find((x: Json) => x.Uuid.toLowerCase() === id);
             if (
                 !e || unique.has(id) || d['@_NumParcialidad'] !== String(e.PartialityNumber) ||
+                d['@_MonedaDR'] !== e.Currency || d['@_ObjetoImpDR'] !== e.TaxObject ||
                 cents(d['@_ImpSaldoAnt']) !== cents(e.PreviousBalanceAmount) ||
                 cents(d['@_ImpPagado']) !== cents(e.AmountPaid) ||
                 cents(d['@_ImpSaldoInsoluto']) !== cents(e.ImpSaldoInsoluto)

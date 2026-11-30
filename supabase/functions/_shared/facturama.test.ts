@@ -213,8 +213,8 @@ test('successful HTTP with mismatched XML cannot mark stamped', async () => {
     assert.ok(m.actions.includes('uncertain'));
     assert.ok(!m.actions.includes('verified'));
 });
-test('payment validation: partial, multiple invoices, conservation and duplicate denial', () => {
-    const p: any = {
+function paymentForTwoInvoices() {
+    return {
         NameId: '14',
         CfdiType: 'P',
         Serie: 'QAPMT',
@@ -234,7 +234,7 @@ test('payment validation: partial, multiple invoices, conservation and duplicate
                 Date: '2026-10-23T12:00:00',
                 PaymentForm: '03',
                 Currency: 'MXN',
-                Amount: 58,
+                Amount: 87,
                 RelatedDocuments: [{
                     Uuid: uuid,
                     Currency: 'MXN',
@@ -244,13 +244,57 @@ test('payment validation: partial, multiple invoices, conservation and duplicate
                     AmountPaid: 58,
                     ImpSaldoInsoluto: 58,
                     Taxes: [{ Name: 'IVA', Rate: 0.16, Base: 50, Total: 8, IsRetention: false }],
+                }, {
+                    Uuid: '68ffe180-e662-48c2-8a39-84d9a865b712',
+                    Currency: 'MXN',
+                    TaxObject: '02',
+                    PartialityNumber: 2,
+                    PreviousBalanceAmount: 29,
+                    AmountPaid: 29,
+                    ImpSaldoInsoluto: 0,
+                    Taxes: [{ Name: 'IVA', Rate: 0.16, Base: 25, Total: 4, IsRetention: false }],
                 }],
             }],
         },
     };
-    validatePayload(p);
-    p.Complemento.Payments[0].RelatedDocuments.push({ ...p.Complemento.Payments[0].RelatedDocuments[0] });
-    assert.throws(() => validatePayload(p));
+}
+test('payment validation: partial, multiple invoices, conservation and duplicate denial', () => {
+    validatePayload(paymentForTwoInvoices());
+    const change = (edit: (payment: ReturnType<typeof paymentForTwoInvoices>['Complemento']['Payments'][number]) => void) => {
+        const payload = paymentForTwoInvoices();
+        edit(payload.Complemento.Payments[0]);
+        assert.throws(() => validatePayload(payload));
+    };
+    change((p) => p.RelatedDocuments[1].Uuid = p.RelatedDocuments[0].Uuid);
+    change((p) => p.RelatedDocuments[1].ImpSaldoInsoluto = 1);
+    change((p) => p.RelatedDocuments[1].PartialityNumber = 0);
+    change((p) => p.Amount = 88);
+});
+test('payment XML verifies every invoice, partiality, balance and payment identity', () => {
+    const payload = paymentForTwoInvoices(), payment = payload.Complemento.Payments[0];
+    const [a, b] = payment.RelatedDocuments.map((d) =>
+        `<p:DoctoRelacionado IdDocumento="${d.Uuid}" MonedaDR="${d.Currency}" ObjetoImpDR="${d.TaxObject}" NumParcialidad="${d.PartialityNumber}" ImpSaldoAnt="${d.PreviousBalanceAmount}" ImpPagado="${d.AmountPaid}" ImpSaldoInsoluto="${d.ImpSaldoInsoluto}"/>`
+    );
+    const content = `<p:Pagos xmlns:p="http://www.sat.gob.mx/Pagos20" Version="2.0"><p:Pago FechaPago="${payment.Date}" FormaDePagoP="${payment.PaymentForm}" MonedaP="${payment.Currency}" Monto="${payment.Amount}">${a}${b}</p:Pago></p:Pagos>`;
+    const raw = new TextDecoder().decode(xml()).replaceAll('QA-100', payload.Folio).replaceAll('QATEST', payload.Serie)
+        .replace('TipoDeComprobante="I" Moneda="MXN" MetodoPago="PPD" SubTotal="100.00" Total="116.00"',
+            'TipoDeComprobante="P" Moneda="XXX" SubTotal="0" Total="0"')
+        .replace('</cfdi:Complemento>', content + '</cfdi:Complemento>');
+    const bytes = (value: string) => new TextEncoder().encode(value);
+    assert.equal(verifyXml(bytes(raw), payload, uuid).uuid, uuid);
+    for (const changed of [
+        raw.replace(b, ''),
+        raw.replace(b, a),
+        raw.replace('NumParcialidad="2"', 'NumParcialidad="1"'),
+        raw.replace('ImpSaldoAnt="29"', 'ImpSaldoAnt="30"'),
+        raw.replace('ImpPagado="29"', 'ImpPagado="28"'),
+        raw.replace('ImpSaldoInsoluto="0"', 'ImpSaldoInsoluto="1"'),
+        raw.replace('MonedaDR="MXN"', 'MonedaDR="USD"'),
+        raw.replace('FormaDePagoP="03"', 'FormaDePagoP="01"'),
+        raw.replace('FechaPago="2026-10-23T12:00:00"', 'FechaPago="2026-10-24T12:00:00"'),
+        raw.replace(b, b.replace('<p:', '<bad:').replace(' IdDocumento', ' xmlns:bad="urn:invalid" IdDocumento')),
+        raw.replace(b, b + a.replace('<p:', '<x:').replace(' IdDocumento', ' xmlns:x="http://www.sat.gob.mx/Pagos20" IdDocumento')),
+    ]) assert.throws(() => verifyXml(bytes(changed), payload, uuid));
 });
 test('cancellation acknowledgement must correlate its XML UUID, not merely HTTP/status', () => {
     const ack = (id: string) =>
