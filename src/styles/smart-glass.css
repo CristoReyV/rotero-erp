@@ -1,0 +1,438 @@
+/**
+ * SMART Glass V1 — Proprietary Design System Tokens & Surface Primitives
+ * Formula: Clean Minimal + Clear Transparent Glass + Contextual Interactions
+ *
+ * Canonical Source: CristoReyV/SMART-DENTAL@3c9cc511279dc5e12b4693a4c9f41cb4dbae1353
+ * Adapted from SMART SAE (Tailwind CSS v4 + High-Density Enterprise ERP),
+ * CristoReyV/SMART-SAE@b6a40de4edc963bbb3b9ef146e33b871bc5f6151, for ROTERO.
+ *
+ * Provenance & Adapted Techniques (MIT Licensed):
+ * - Primitive/derived CSS custom property separation, `isolation: isolate`, and
+ *   4-tier accessibility queries (`prefers-reduced-transparency`, `prefers-contrast`,
+ *   `forced-colors`, `prefers-reduced-motion`) adapted from
+ *   `jcm-developer/liquid-glass-components` (MIT, SHA 344ff65d).
+ * - Static 8px–10px blur calibration informed by `dpawlikowski/liquid-glass` (MIT, SHA 0e98505e).
+ * - Composable WAI-ARIA state patterns informed by `radix-ui/primitives` & `shadcn-ui/ui` (MIT).
+ */
+
+:root {
+  --erp-glass-fill: 94%;
+  --erp-glass-blur: 8px;
+  --erp-popover-shadow: 0 12px 30px rgb(15 23 42 / 18%);
+}
+
+.dark {
+  --erp-glass-fill: 96%;
+  --erp-popover-shadow: 0 12px 30px rgb(0 0 0 / 40%);
+}
+
+.erp-glass-bar,
+.erp-glass-popover {
+  background-color: var(--color-surface-elevated);
+}
+
+.erp-glass-bar {
+  isolation: isolate;
+}
+
+.erp-glass-popover,
+.erp-modal {
+  box-shadow: var(--erp-popover-shadow);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .erp-glass-bar {
+    background-color: transparent;
+  }
+
+  .erp-glass-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  .erp-glass-bar::before,
+  .erp-glass-popover {
+    background-color: color-mix(in srgb, var(--color-surface-elevated) var(--erp-glass-fill), transparent);
+    backdrop-filter: blur(var(--erp-glass-blur));
+  }
+}
+
+.erp-dialog,
+.erp-shell {
+  color: var(--erp-ink, #0f172a);
+}
+
+.dark {
+  --erp-ink: #f1f5f9;
+}
+
+.erp-shell {
+  height: 100vh;
+  height: 100dvh;
+  --erp-dock-height: 62px;
+  --erp-dock-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  --erp-dock-clearance: calc(var(--erp-dock-height) + var(--erp-dock-bottom) + 16px);
+}
+
+.erp-dock-position {
+  position: fixed;
+  inset-inline: 0;
+  bottom: var(--erp-dock-bottom);
+  z-index: 20;
+  width: min(calc(100% - 24px), 29rem);
+  margin-inline: auto;
+}
+
+.erp-dock-capsule {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(3.75rem, 1.14fr) repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  border: 1px solid var(--color-tech-border);
+  border-radius: 999px;
+  padding: 4px;
+}
+
+.erp-dock-item,
+.erp-dock-link {
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.erp-dock-item {
+  min-height: 52px;
+  justify-content: center;
+  flex-direction: column;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding-inline: 1px;
+  font-size: 0.6875rem;
+  line-height: 1.1;
+}
+
+.erp-dock-link {
+  gap: 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-size: 0.875rem;
+  text-align: start;
+}
+
+.erp-dock-item svg,
+.erp-dock-link svg {
+  flex: none;
+}
+
+.erp-dock-item:hover,
+.erp-dock-link:hover,
+.erp-dock-item[aria-expanded="true"] {
+  background: var(--color-surface);
+  color: var(--color-primary);
+}
+
+.erp-dock-item[aria-current="page"],
+.erp-dock-item[data-current="true"],
+.erp-dock-link[aria-current="page"] {
+  color: var(--color-primary);
+  background: var(--color-primary-50);
+  border-color: var(--color-primary);
+}
+
+.erp-dock-item.erp-dock-search {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.erp-dock-search:hover {
+  box-shadow: inset 0 0 0 1px var(--color-on-primary);
+}
+
+.erp-dock-more {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 8px);
+  max-height: min(66dvh, calc(100dvh - var(--erp-dock-clearance) - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-tech-border);
+}
+
+.erp-dock-position[data-keyboard-hidden="true"],
+.erp-shell:has(.erp-dialog[aria-modal="true"], dialog[open], [data-erp-overlay]) .erp-dock-position {
+  visibility: hidden;
+}
+
+@media (width < 1024px) {
+  .erp-workspace {
+    padding-bottom: var(--erp-dock-clearance);
+    scroll-padding-bottom: var(--erp-dock-clearance);
+  }
+
+  .erp-shell:has(.erp-dock-position[data-keyboard-hidden="true"]) .erp-workspace {
+    padding-bottom: 16px;
+    scroll-padding-bottom: 16px;
+  }
+}
+
+@media (min-width: 640px) {
+  .erp-dock-position {
+    width: min(calc(100% - 32px), 31rem);
+  }
+
+  .erp-dock-item {
+    flex-direction: row;
+    gap: 5px;
+    font-size: 0.75rem;
+  }
+}
+
+@layer components {
+  .erp-card {
+    min-width: 0;
+    border: 1px solid var(--color-tech-border);
+    border-radius: 1rem;
+    background: var(--color-surface-card);
+  }
+
+  .erp-card-inset {
+    background: var(--color-surface);
+  }
+
+  .erp-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .erp-button {
+    display: inline-flex;
+    min-height: 2.5rem;
+    max-width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 0.75rem;
+    padding: 0.4rem 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: center;
+    transition: background-color 150ms, border-color 150ms;
+  }
+
+  .erp-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .erp-button-primary {
+    color: var(--color-on-primary);
+    background: var(--color-primary);
+  }
+
+  .erp-button-primary:hover:not(:disabled) {
+    box-shadow: inset 0 0 0 1px var(--color-on-primary);
+  }
+
+  .erp-button-secondary {
+    color: var(--color-primary);
+    background: var(--color-surface-card);
+    border-color: var(--color-control-border);
+  }
+
+  .erp-button-secondary:hover:not(:disabled) {
+    background: var(--color-surface);
+  }
+
+  .erp-feedback {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--color-tech-border);
+    border-radius: 0.75rem;
+    background: var(--color-surface-card);
+    padding: 0.75rem;
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+  }
+
+  .erp-feedback-error {
+    border-inline-start: 3px solid var(--color-accent-red);
+    color: #991b1b;
+  }
+
+  .dark .erp-feedback-error {
+    color: #ffb3bc;
+  }
+
+  .erp-data-table > thead {
+    border-bottom: 1px solid var(--color-tech-border);
+    background: var(--color-surface);
+  }
+
+  .erp-data-table > tbody > tr + tr {
+    border-top: 1px solid var(--color-tech-border);
+  }
+}
+
+/* Legacy palette utilities still used by the active modules. Keep business surfaces solid. */
+:is(.erp-shell, .erp-dialog) :is(.text-slate-400, .text-slate-500),
+.dark :is(.erp-shell, .erp-dialog) :is(.text-slate-400, .text-slate-500) {
+  color: var(--color-text-muted);
+}
+
+.dark :is(.erp-shell, .erp-dialog) .text-slate-300 {
+  color: var(--color-text-muted);
+}
+
+.erp-shell .bg-sidebar :is(.text-slate-400, .text-slate-500) {
+  color: #a8b8cf;
+}
+
+:is(.erp-shell, .erp-dialog) .bg-primary.text-white {
+  color: var(--color-on-primary);
+}
+
+.dark :is(.erp-shell, .erp-dialog) :is(.bg-sky-50, .bg-blue-50, .bg-blue-50\/40, .bg-indigo-50, .bg-indigo-50\/30) {
+  background-color: #20334c;
+}
+
+.dark :is(.erp-shell, .erp-dialog) :is(.text-sky-700, .text-blue-500, .text-blue-600, .text-blue-700, .text-blue-800, .text-indigo-500, .text-indigo-600, .text-indigo-700, .text-indigo-800, .text-indigo-900) {
+  color: #b6d3ff;
+}
+
+.dark :is(.erp-shell, .erp-dialog) :is(.bg-red-50, .bg-red-50\/50, .bg-rose-50) {
+  background-color: #422936;
+}
+
+.dark :is(.erp-shell, .erp-dialog) :is(.text-red-600, .text-red-700, .text-red-800, .text-rose-600, .text-rose-700) {
+  color: #ffb3bc;
+}
+
+.dark :is(.erp-shell, .erp-dialog) :is(.bg-emerald-50, .bg-green-50) {
+  background-color: #1c3a36;
+}
+
+.dark :is(.erp-shell, .erp-dialog) :is(.text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800, .text-green-700) {
+  color: #a9e8c9;
+}
+
+.dark :is(.erp-shell, .erp-dialog) :is(.bg-amber-50, .bg-yellow-50) {
+  background-color: #42361e;
+}
+
+.dark :is(.erp-shell, .erp-dialog) :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900, .text-yellow-700) {
+  color: #ffe5a2;
+}
+
+:is(.erp-shell, .erp-dialog, .erp-account) :where(input:not([type=hidden]), select, textarea).border,
+.dark :is(.erp-shell, .erp-dialog, .erp-account) :where(input:not([type=hidden]), select, textarea).border,
+.erp-field {
+  min-width: 0;
+  border-color: var(--color-control-border);
+}
+
+:is(.erp-shell, .erp-dialog, .erp-account) :where(input, textarea)::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+:is(.erp-shell, .erp-dialog, .erp-account) :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.erp-shell .bg-sidebar :focus-visible {
+  outline-color: #b6d3ff;
+}
+
+.erp-shell .bg-primary:focus-visible,
+.erp-dialog .bg-primary:focus-visible {
+  outline-offset: 3px;
+}
+
+.erp-card-amount {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.erp-table-region {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+:is(.erp-shell, .erp-dialog) :is(.erp-table-region, .erp-operation-card):focus-visible {
+  outline-offset: -3px;
+}
+
+.erp-modal {
+  position: fixed;
+  inset: 0;
+  width: min(100% - 1.5rem, 42rem);
+  max-height: calc(100vh - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.erp-modal::backdrop {
+  background: rgb(2 6 23 / 56%);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .erp-glass-bar,
+  .erp-glass-bar::before,
+  .erp-glass-popover {
+    background-color: var(--color-surface-elevated);
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .erp-glass-bar,
+  .erp-glass-bar::before,
+  .erp-glass-popover,
+  .erp-modal {
+    background: Canvas;
+    border-color: CanvasText;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  :is(.erp-shell, .erp-dialog, .erp-account) :focus-visible {
+    outline-color: Highlight;
+  }
+
+  .erp-segmented [aria-pressed=true] {
+    border-color: Highlight;
+  }
+
+  :is(.erp-dock-item, .erp-dock-link)[aria-current="page"],
+  .erp-dock-item[data-current="true"],
+  .erp-dock-item.erp-dock-search {
+    border-color: Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.erp-shell, .erp-dialog, .erp-account) *,
+  :is(.erp-shell, .erp-dialog, .erp-account) *::before,
+  :is(.erp-shell, .erp-dialog, .erp-account) *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
