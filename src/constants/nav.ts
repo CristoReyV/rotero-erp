@@ -10,6 +10,7 @@ import {
     ClipboardCheck,
     TriangleAlert,
     Handshake,
+    MapPin,
 } from 'lucide-react';
 import type { Module } from '@/types/modules';
 
@@ -24,6 +25,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
     { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', module: 'dashboard' },
     { path: '/operations', icon: Truck, label: 'Operaciones', module: 'operations' },
+    { path: '/tracking', icon: MapPin, label: 'Tracking', module: 'tracking' },
     { path: '/commercial', icon: Handshake, label: 'Comercial', module: 'commercial', capability: 'pipeline.read' },
     { path: '/inventory', icon: Boxes, label: 'Inventarios', module: 'inventory', capability: 'inventory.read' },
     { path: '/customs', icon: ClipboardCheck, label: 'Aduanas', module: 'customs', capability: 'customs.read' },
@@ -46,7 +48,7 @@ export const ROUTE_TITLES: Record<string, string> = {
     '/claims': 'Claims & Customer Service 360',
     '/documents': 'Documents 360',
     '/data': 'Data Operations 360',
-    '/tracking': 'Tracking y GPS',
+    '/tracking': 'Tracking · Monitoreo',
     '/reports': 'Reportes y BI',
     '/security': 'Seguridad y Configuración',
 };

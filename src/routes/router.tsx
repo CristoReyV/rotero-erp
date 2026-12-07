@@ -10,6 +10,7 @@ const OperationsPage = lazy(() => import('@/pages/CompanyOperationsPage'));
 const BillingPage = lazy(() => import('@/pages/CompanyBillingPage'));
 const FinancePage = lazy(() => import('@/pages/CompanyFinancePage'));
 const DocumentsPage = lazy(() => import('@/pages/CompanyDocumentsPage'));
+const CompanyMonitoringPage = lazy(() => import('@/pages/CompanyMonitoringPage'));
 const TrackingPublicPage = lazy(() => import('@/pages/TrackingPublicPage'));
 const DriverTrackingPage = lazy(() => import('@/pages/DriverTrackingPage'));
 const ReportsPage = lazy(() => import('@/pages/ReportsPage'));
@@ -72,6 +73,7 @@ export const router = createBrowserRouter([
                                 children: [
                                     { path: 'inventory', element: page(<CompanyWorkflowsPage module='inventory' />) },
                                     { path: 'customs', element: page(<CompanyWorkflowsPage module='customs' />) },
+                                    { path: 'tracking', element: page(<CompanyMonitoringPage />) },
                                 ],
                             },
                             {
@@ -80,7 +82,6 @@ export const router = createBrowserRouter([
                                     { path: 'commercial', element: page(<CompanyWorkflowsPage module='commercial' />) },
                                     { path: 'claims', element: page(<CompanyWorkflowsPage module='claims' />) },
                                     { path: 'data', element: <p role="status">La importación de datos está pendiente de conciliación y aprobación.</p> },
-                                    { path: 'tracking', element: <Navigate to='/operations' replace /> },
                                     {
                                         path: 'security',
                                         element: page(<SecurityPage />),
