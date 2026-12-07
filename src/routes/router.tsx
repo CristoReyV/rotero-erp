@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { lazy, type ReactNode, Suspense } from 'react';
 import { AppLayout } from '@/layout/AppLayout';
+import { AreaGuard, AreaHome } from '@/components/AreaGuard';
 import { AuthGuard } from '@/components/AuthGuard';
 import { RoleGuard } from '@/components/RoleGuard';
 import { ROTERO_ENABLED_ROLES } from '@/constants/roles';
@@ -21,6 +22,7 @@ const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const AutomationsPage = lazy(() => import('@/pages/AutomationsPage'));
 const LoginPage = lazy(() => import('@/pages/LoginPage'));
 const AccountPasswordPage = lazy(() => import('@/pages/AccountPasswordPage'));
+const CompanyPartnersPage = lazy(() => import('@/pages/CompanyPartnersPage'));
 const CompanyWorkflowsPage = lazy(() => import('@/pages/CompanyWorkflowsPage'));
 
 const page = (element: ReactNode) => (
@@ -51,7 +53,11 @@ export const router = createBrowserRouter([
                     { path: 'cuenta/contrasena', element: page(<AccountPasswordPage key='account' />) },
                     {
                         element: <AppLayout />,
-                        children: [
+                        children: [{ element: <AreaGuard />, children: [
+                            { path: 'inicio', element: <AreaHome /> },
+                            { path: 'partners', element: page(<CompanyPartnersPage />) },
+                            { path: 'commercial', element: page(<CompanyWorkflowsPage module='commercial' />) },
+                            { path: 'tracking', element: page(<CompanyMonitoringPage />) },
                             {
                                 element: <RoleGuard allowedRoles={ROTERO_ENABLED_ROLES} />,
                                 children: [
@@ -73,13 +79,12 @@ export const router = createBrowserRouter([
                                 children: [
                                     { path: 'inventory', element: page(<CompanyWorkflowsPage module='inventory' />) },
                                     { path: 'customs', element: page(<CompanyWorkflowsPage module='customs' />) },
-                                    { path: 'tracking', element: page(<CompanyMonitoringPage />) },
+
                                 ],
                             },
                             {
                                 element: <RoleGuard allowedRoles={['admin']} />,
                                 children: [
-                                    { path: 'commercial', element: page(<CompanyWorkflowsPage module='commercial' />) },
                                     { path: 'claims', element: page(<CompanyWorkflowsPage module='claims' />) },
                                     { path: 'data', element: <p role="status">La importación de datos está pendiente de conciliación y aprobación.</p> },
                                     {
@@ -95,8 +100,8 @@ export const router = createBrowserRouter([
                                     },
                                 ],
                             },
-                            { path: '*', element: <Navigate to='/dashboard' replace /> },
-                        ],
+                            { path: '*', element: <AreaHome /> },
+                        ] }],
                     },
                 ],
             },

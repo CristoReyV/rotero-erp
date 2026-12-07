@@ -11,4 +11,5 @@ export type Module =
     | 'data'
     | 'reports'
     | 'security'
-    | 'tracking';
+    | 'tracking'
+    | 'partners';

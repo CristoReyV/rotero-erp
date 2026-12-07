@@ -24,6 +24,10 @@ export function calculateOperationMargin(providerCost?: number | null, customerP
     return { amount, percentage: customerPrice === 0 ? null : (amount / customerPrice) * 100 };
 }
 
+export function formatOperatingMargin(value: number | null | undefined): string {
+    return value == null || !Number.isFinite(value) ? 'No disponible' : `${value.toFixed(1)}%`;
+}
+
 export function validateOperationalChronology(start?: string | null, end?: string | null, eta?: string | null): string | null {
     if (!start || !end) return 'Captura el inicio y fin de la ventana operativa.';
     const startMs = Date.parse(start);

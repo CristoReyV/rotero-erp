@@ -11,11 +11,11 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ allowedRoles }) => {
     const role = useAuthStore(state => state.getRole());
 
     if (!role || !isRoteroEnabledRole(role)) {
-        return <Navigate to="/dashboard" replace />;
+        return <Navigate to="/inicio" replace />;
     }
 
     if (!allowedRoles.includes(role)) {
-        return <Navigate to="/dashboard" replace />;
+        return <p role="alert">Tu cuenta no tiene acceso a esta sección.</p>;
     }
 
     return <Outlet />;

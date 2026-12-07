@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { WorkArea } from '@/constants/workAreas';
 
 export interface AuthorizedCompany {
     id: string;
@@ -12,6 +13,7 @@ type Phase = 'loading' | 'ready' | 'error' | 'inactive';
 interface CompanyState {
     epoch: number;
     tenantId: string | null;
+    area: WorkArea | null;
     companies: AuthorizedCompany[];
     consolidations: string[][];
     selectedIds: string[];
@@ -23,6 +25,7 @@ interface CompanyState {
         companies: AuthorizedCompany[],
         consolidations?: string[][],
         preferredCompanyId?: string,
+        area?: WorkArea | null,
     ) => void;
     select: (companyId: string) => void;
     selectConsolidation: (ids: string[]) => void;
@@ -34,6 +37,7 @@ interface CompanyState {
 export const useCompanyStore = create<CompanyState>((set, get) => ({
     epoch: 0,
     tenantId: null,
+    area: null,
     companies: [],
     consolidations: [],
     selectedIds: [],
@@ -43,13 +47,14 @@ export const useCompanyStore = create<CompanyState>((set, get) => ({
         set((state) => ({
             epoch: state.epoch + 1,
             tenantId,
+            area: null,
             companies: [],
             consolidations: [],
             selectedIds: [],
             mode: 'company',
             phase: 'loading',
         })),
-    accept: (tenantId, companies, consolidations = [], preferredCompanyId) => {
+    accept: (tenantId, companies, consolidations = [], preferredCompanyId, area = null) => {
         const previous = get();
         if (previous.tenantId !== tenantId) return;
         const sets = consolidations.filter((ids) =>
@@ -60,9 +65,10 @@ export const useCompanyStore = create<CompanyState>((set, get) => ({
             const valid = sets.some((ids) =>
                 JSON.stringify(ids) === JSON.stringify([...previous.selectedIds].sort())
             );
-            const changed = !valid || JSON.stringify(previous.companies) !== JSON.stringify(companies) ||
+            const changed = previous.area !== area || !valid || JSON.stringify(previous.companies) !== JSON.stringify(companies) ||
                 JSON.stringify(previous.consolidations) !== JSON.stringify(sets);
             set({
+                area,
                 companies,
                 consolidations: sets,
                 selectedIds: valid ? previous.selectedIds : [],
@@ -79,9 +85,10 @@ export const useCompanyStore = create<CompanyState>((set, get) => ({
             ? selected
             : companies.find((company) => company.id === preferredCompanyId) ??
                 (companies.length === 1 ? companies[0] : null);
-        const changed = JSON.stringify(previous.companies) !== JSON.stringify(companies) ||
+        const changed = previous.area !== area || JSON.stringify(previous.companies) !== JSON.stringify(companies) ||
             previous.selectedIds[0] !== preferred?.id;
         set({
+            area,
             companies,
             consolidations: sets,
             selectedIds: preferred ? [preferred.id] : [],

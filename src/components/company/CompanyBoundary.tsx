@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from 'react';
+import { isWorkArea } from '@/constants/workAreas';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 import { type AuthorizedCompany, useCompanyStore } from '@/store/companyStore';
@@ -36,7 +37,8 @@ export function CompanyBoundary({ children }: { children: ReactNode }) {
                     Array.isArray(ids) && ids.every((id) => typeof id === 'string')
                 )
             ) useCompanyStore.getState().fail();
-            else useCompanyStore.getState().accept(tenant, data.companies, data.consolidations, preferredCompanyId);
+            else if (data.area != null && !isWorkArea(data.area)) useCompanyStore.getState().fail();
+            else useCompanyStore.getState().accept(tenant, data.companies, data.consolidations, preferredCompanyId, data.area ?? null);
         };
         void load();
         const focus = () => {

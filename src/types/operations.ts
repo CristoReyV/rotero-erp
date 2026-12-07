@@ -9,6 +9,7 @@ export type PricingCurrency = 'MXN' | 'USD';
 export type JsonRecord = Record<string, unknown>;
 
 export interface Operation {
+    operating_margin_percent?: number | null;
     id: string;
     db_id?: string;
     tenant_id?: string;
