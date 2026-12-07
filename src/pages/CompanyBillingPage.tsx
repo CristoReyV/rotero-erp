@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { FiscalSandboxPanel } from '@/components/billing/FiscalSandboxPanel';
-import { hasCompanyCapability } from '@/store/companyStore';
+import { CompanyFiscalDesk } from '@/components/company/CompanyFiscalDesk';
+import { hasCompanyCapability, useCompanyStore } from '@/store/companyStore';
 import { useAuthStore } from '@/store/authStore';
 import BillingPage from './BillingPage';
 import { PageHeader } from '@/components/PageHeader';
@@ -9,6 +10,7 @@ import { Card, Feedback } from '@/components/ui/Surface';
 
 const available = () => undefined;
 export default function CompanyBillingPage() {
+    const area = useCompanyStore(state => state.area);
     const tenant = useAuthStore((state) => state.activeTenant);
     const [items, setItems] = useState<Array<{ id: string; status: string; document_type: string }>>([]);
     const [selected, setSelected] = useState('');
@@ -16,7 +18,7 @@ export default function CompanyBillingPage() {
     const fiscal = hasCompanyCapability('fiscal.read');
     const financial = hasCompanyCapability('financial.full.read');
     useEffect(() => {
-        if (!tenant || !fiscal) return;
+        if (!tenant || !fiscal || area === 'billing') return;
         let active = true;
         void supabase.rpc('rpc_delivery_fiscal_documents', { p_tenant_id: tenant }).then(
             ({ data, error }) => {
@@ -29,7 +31,8 @@ export default function CompanyBillingPage() {
         return () => {
             active = false;
         };
-    }, [tenant, fiscal]);
+    }, [tenant, fiscal, area]);
+    if (area === 'billing') return <CompanyFiscalDesk tenant={tenant} />;
     if (financial) return <BillingPage />;
     return (
         <div className='space-y-5'>

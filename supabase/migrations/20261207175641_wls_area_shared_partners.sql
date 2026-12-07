@@ -153,6 +153,22 @@ BEGIN
     END LOOP;
 END $$;
 
+-- Quote review can start before an amount is known. Priced actions keep their explicit financial gates.
+DO $$
+DECLARE signature regprocedure; definition text;
+BEGIN
+    FOREACH signature IN ARRAY ARRAY['private.delivery_core_5419addff5df84ddcc19(uuid)'::regprocedure,
+        'private.delivery_core_5b3b70c72577d93537bf(uuid,text)'::regprocedure] LOOP
+        SELECT pg_get_functiondef(signature) INTO STRICT definition;
+        IF strpos(definition,'OR v_deal.value IS NULL')>0 THEN
+            EXECUTE replace(definition,'OR v_deal.value IS NULL',
+                'OR (v_deal.value IS NULL AND private.wls_current_area(v_deal.tenant_id) IS DISTINCT FROM ''quotes'')');
+        ELSIF strpos(definition,'''missing_commercial_data''')=0 THEN
+            RAISE EXCEPTION 'unreviewed quote review workflow';
+        END IF;
+    END LOOP;
+END $$;
+
 GRANT CREATE ON SCHEMA public TO rotero_delivery_capture_owner;
 GRANT EXECUTE ON FUNCTION private.wls_current_area(uuid) TO rotero_delivery_capture_owner;
 SET LOCAL ROLE rotero_delivery_capture_owner;
@@ -320,6 +336,48 @@ REVOKE ALL ON FUNCTION public.rpc_wls_partner_list(uuid,uuid,text,integer),
 GRANT EXECUTE ON FUNCTION public.rpc_wls_partner_list(uuid,uuid,text,integer),
     public.rpc_wls_partner_detail(uuid,uuid,uuid,integer),public.rpc_wls_partner_update(uuid,uuid,uuid,bigint,jsonb)
     TO authenticated;
+
+-- Fiscal data for this workspace is separate from treasury.
+CREATE FUNCTION public.rpc_wls_billing_workspace(p_tenant uuid,p_company uuid,p_offset integer DEFAULT 0)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+DECLARE documents jsonb; payments jsonb:='[]'::jsonb;
+    payment_access boolean;
+BEGIN
+    IF NOT private.wls_partner_scope(p_tenant,p_company,'billing.document.read')
+        OR NOT public.tanda1_user_has_role(p_tenant,ARRAY['admin','finance']) THEN
+        RETURN jsonb_build_object('error','unauthorized');
+    END IF;
+    IF p_offset IS NULL OR p_offset<0 THEN RETURN jsonb_build_object('error','invalid_filters'); END IF;
+    payment_access:=private.wls_partner_scope(p_tenant,p_company,'fiscal.payment');
+    SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.created_at DESC,x.id),'[]'::jsonb) INTO documents
+    FROM (SELECT d.id,d.serie,d.folio,d.uuid,d.receptor_name,d.rfc_receptor,d.rfc_emisor,
+            d.status,d.fiscal_status,d.issued_at,d.currency,d.total,d.created_at
+        FROM public.billing_cfdis d
+        WHERE (d.tenant_id,d.company_id)=(p_tenant,p_company)
+          AND d.company_classification_status='resolved'
+          AND private.delivery_root_company(p_tenant,'billing_cfdi',d.id)=p_company
+          AND (d.operation_id IS NULL OR private.delivery_root_company(p_tenant,'operation',d.operation_id)=p_company)
+          AND NOT private.fiscal02_is_lab_entity('cfdi',d.id)
+        ORDER BY d.created_at DESC,d.id LIMIT 51 OFFSET p_offset
+    ) x;
+    IF payment_access THEN
+        SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.payment_date DESC,x.id),'[]'::jsonb) INTO payments
+        FROM (SELECT p.id,i.reference AS factura,p.payment_date,p.currency,p.amount,p.status
+            FROM public.billing_payment_complements p JOIN public.finance_invoices i
+                ON (i.tenant_id,i.id)=(p.tenant_id,p.finance_invoice_id)
+            WHERE (i.tenant_id,i.company_id)=(p_tenant,p_company) AND i.direction='ar' AND i.payroll_period_id IS NULL
+              AND private.delivery_entity_allowed(p_tenant,'invoice',i.id)
+              AND private.delivery_entity_allowed(p_tenant,'complement',p.id)
+              AND NOT private.fiscal02_is_lab_entity('invoice',i.id)
+            ORDER BY p.payment_date DESC,p.id LIMIT 51 OFFSET p_offset
+        ) x;
+    END IF;
+    RETURN jsonb_build_object('documents',documents-50,'complements',payments-50,'complements_allowed',payment_access,
+        'has_more',jsonb_array_length(documents)>50 OR jsonb_array_length(payments)>50);
+END $$;
+REVOKE ALL ON FUNCTION public.rpc_wls_billing_workspace(uuid,uuid,integer) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.rpc_wls_billing_workspace(uuid,uuid,integer) TO authenticated;
+
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

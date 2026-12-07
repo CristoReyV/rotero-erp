@@ -9,8 +9,8 @@ GRANT INSERT,SELECT ON private.operation_company_classification_events TO postgr
 RESET ROLE;
 
 CREATE FUNCTION pg_temp.area_seed(first_user uuid, second_user uuid, alien uuid, director1 uuid, director2 uuid,
-    quotes uuid, billing uuid, treasury uuid, traffic uuid) RETURNS jsonb LANGUAGE plpgsql AS $$
-DECLARE t uuid; a uuid; b uuid; ca uuid; cb uuid; va uuid; partner_a uuid; partner_b uuid; provider uuid; op uuid; ob uuid; ev uuid;
+    quotes uuid, billing uuid, treasury uuid, traffic uuid, monitor uuid) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE t uuid; a uuid; b uuid; ca uuid; cb uuid; va uuid; partner_a uuid; partner_b uuid; provider uuid; op uuid; ob uuid; ev uuid; cfdi uuid;
 BEGIN
     INSERT INTO public.tenants(name,slug) VALUES('Área QA','area-qa-'||gen_random_uuid()) RETURNING id INTO t;
     INSERT INTO public.companies(tenant_id,display_name,legal_name,rfc_normalized,status)
@@ -20,25 +20,25 @@ BEGIN
 
     INSERT INTO public.memberships(user_id,tenant_id,role)
     VALUES (first_user,t,'operator'),(second_user,t,'operator'),(alien,t,'operator'),(director1,t,'admin'),(director2,t,'admin'),
-        (quotes,t,'operator'),(billing,t,'finance'),(treasury,t,'finance'),(traffic,t,'operator');
+        (quotes,t,'operator'),(billing,t,'finance'),(treasury,t,'finance'),(traffic,t,'operator'),(monitor,t,'operator');
     INSERT INTO private.delivery_tenant_cutovers(tenant_id,enabled,approval_reference,approved_by)
     VALUES(t,true,'fixture area QA',director1);
     INSERT INTO private.wls_user_areas(tenant_id,user_id,area)
     VALUES(t,first_user,'partners'),(t,second_user,'partners'),(t,alien,'partners'),(t,director1,'direction'),
-        (t,director2,'direction'),(t,quotes,'quotes'),(t,billing,'billing'),(t,treasury,'treasury'),(t,traffic,'traffic');
+        (t,director2,'direction'),(t,quotes,'quotes'),(t,billing,'billing'),(t,treasury,'treasury'),(t,traffic,'traffic'),(t,monitor,'monitoring');
     INSERT INTO public.membership_company_access(tenant_id,user_id,company_id,granted_by)
     SELECT t,u,c,director1 FROM (VALUES (first_user,a),(second_user,a),(alien,b),(director1,a),(director2,a),
-        (quotes,a),(billing,a),(treasury,a),(traffic,a)) identities(u,c);
+        (quotes,a),(billing,a),(treasury,a),(traffic,a),(monitor,a)) identities(u,c);
     INSERT INTO public.membership_company_capabilities(tenant_id,user_id,company_id,capability_code,approval_reference,granted_by)
     SELECT t,u,c,cap,'fixture area QA',director1 FROM (VALUES
-        (first_user,a,'partners.read'),(first_user,a,'partners.write'),(first_user,a,'operations.read'),(first_user,a,'export.operational'),
+        (first_user,a,'partners.read'),(first_user,a,'partners.write'),(first_user,a,'operations.read'),(first_user,a,'export.operational'),(first_user,a,'tracking.monitor'),
         (second_user,a,'partners.read'),(second_user,a,'partners.write'),(alien,b,'partners.read'),(alien,b,'partners.write'),
-        (director1,a,'operations.read'),(director1,a,'partners.read'),(director1,a,'partners.write'),(director1,a,'pipeline.read'),
+        (director1,a,'operations.read'),(director1,a,'partners.read'),(director1,a,'partners.write'),(director1,a,'pipeline.read'),(director1,a,'tracking.manage'),
         (director2,a,'operations.read'),(director2,a,'partners.read'),(director2,a,'pipeline.read'),
         (quotes,a,'pipeline.read'),(quotes,a,'pipeline.write'),(quotes,a,'pipeline.approve'),(quotes,a,'operations.capture'),
-        (billing,a,'billing.document.read'),(billing,a,'receivables.read'),(billing,a,'export.receivables'),
+        (billing,a,'billing.document.read'),(billing,a,'fiscal.payment'),(billing,a,'receivables.read'),(billing,a,'export.receivables'),
         (treasury,a,'receivables.read'),(treasury,a,'receivables.collect'),(treasury,a,'billing.document.read'),
-        (traffic,a,'operations.read'),(traffic,a,'export.operational')
+        (traffic,a,'operations.read'),(traffic,a,'export.operational'),(monitor,a,'tracking.monitor')
     ) capabilities(u,c,cap);
 
     INSERT INTO public.customers(tenant_id,display_name) VALUES(t,'Cliente A QA') RETURNING id INTO ca;
@@ -49,7 +49,7 @@ BEGIN
     INSERT INTO private.wls_company_partners(tenant_id,company_id,provider_id) VALUES(t,a,va) RETURNING id INTO provider;
 
     INSERT INTO public.operations(tenant_id,reference_code,route_summary,status,customer_id,provider_id,provider_cost_amount,customer_price_amount)
-    VALUES(t,'AREA-A','QA Norte','planned',ca,va,780,1000) RETURNING id INTO op;
+    VALUES(t,'AREA-A','QA Norte','assigned',ca,va,780,1000) RETURNING id INTO op;
     INSERT INTO private.operation_company_classification_events(tenant_id,operation_id,company_id,decision,evidence_kind,evidence_reference,recorded_by)
     VALUES(t,op,a,'resolved','verified_source_record','fixture area QA',director1) RETURNING id INTO ev;
     UPDATE public.operations SET company_id=a,company_classification_status='resolved',company_classification_event_id=ev WHERE id=op;
@@ -58,6 +58,17 @@ BEGIN
     INSERT INTO private.operation_company_classification_events(tenant_id,operation_id,company_id,decision,evidence_kind,evidence_reference,recorded_by)
     VALUES(t,ob,b,'resolved','verified_source_record','fixture area QA',director1) RETURNING id INTO ev;
     UPDATE public.operations SET company_id=b,company_classification_status='resolved',company_classification_event_id=ev WHERE id=ob;
+    INSERT INTO public.billing_cfdis(tenant_id,operation_id,rfc_emisor,rfc_receptor,receptor_name,folio,total,subtotal,notes)
+    VALUES(t,op,'AAA010101AA1','CCC010101CC1','Receptor A QA','CFDI-A-QA',116,100,'SYNTHETIC_PRIVATE_FISCAL_CANARY') RETURNING id INTO cfdi;
+    INSERT INTO private.delivery_classification_events(tenant_id,entity_table,entity_id,company_id,evidence_reference,recorded_by)
+    VALUES(t,'billing_cfdis',cfdi,a,'synthetic fiscal sample',director1) RETURNING id INTO ev;
+    UPDATE public.billing_cfdis SET company_id=a,company_classification_status='resolved',company_classification_event_id=ev WHERE id=cfdi;
+    INSERT INTO public.billing_cfdis(tenant_id,operation_id,rfc_emisor,rfc_receptor,receptor_name,folio,total,subtotal)
+    VALUES(t,ob,'BBB010101BB1','CCC010101CC1','Receptor B QA','CFDI-B-QA',232,200) RETURNING id INTO cfdi;
+    INSERT INTO private.delivery_classification_events(tenant_id,entity_table,entity_id,company_id,evidence_reference,recorded_by)
+    VALUES(t,'billing_cfdis',cfdi,b,'synthetic fiscal sample',director1) RETURNING id INTO ev;
+    UPDATE public.billing_cfdis SET company_id=b,company_classification_status='resolved',company_classification_event_id=ev WHERE id=cfdi;
+
     RETURN jsonb_build_object('tenant',t,'a',a,'b',b,'partner_a',partner_a,'partner_b',partner_b,'provider',provider,
         'op',op,'ob',ob,'customer_a',ca,'customer_b',cb);
 END $$;
@@ -81,11 +92,11 @@ END $$;
 DO $$
 DECLARE accounts jsonb; ids jsonb;
 BEGIN
-    SELECT jsonb_object_agg(n,gen_random_uuid()) INTO accounts FROM unnest(ARRAY['first','second','alien','director1','director2','quotes','billing','treasury','traffic']) n;
+    SELECT jsonb_object_agg(n,gen_random_uuid()) INTO accounts FROM unnest(ARRAY['first','second','alien','director1','director2','quotes','billing','treasury','traffic','monitor']) n;
     INSERT INTO auth.users(id,email) SELECT v::uuid,k||'@example.test' FROM jsonb_each_text(accounts) AS entry(k,v);
     ids:=accounts||pg_temp.area_seed((accounts->>'first')::uuid,(accounts->>'second')::uuid,(accounts->>'alien')::uuid,
         (accounts->>'director1')::uuid,(accounts->>'director2')::uuid,(accounts->>'quotes')::uuid,(accounts->>'billing')::uuid,
-        (accounts->>'treasury')::uuid,(accounts->>'traffic')::uuid);
+        (accounts->>'treasury')::uuid,(accounts->>'traffic')::uuid,(accounts->>'monitor')::uuid);
     PERFORM set_config('wls_area.ids',ids::text,true);
 END $$;
 CREATE FUNCTION pg_temp.partner_detail(p text DEFAULT 'partner_a',c text DEFAULT 'a') RETURNS jsonb LANGUAGE sql AS $$
@@ -130,16 +141,55 @@ SELECT pg_temp.check_area(pg_temp.partner_detail('partner_b','b')->>'label'='Cli
 SELECT pg_temp.area_actor('director1','a');
 SELECT pg_temp.check_area(public.rpc_delivery_context(pg_temp.area_id('tenant'))->>'area'='direction','first director lands at dashboard');
 SELECT pg_temp.check_area(public.rpc_delivery_dashboard(pg_temp.area_id('tenant')) ? 'operations','first director dashboard API');
+SELECT pg_temp.check_area(jsonb_array_length(public.rpc_wls_monitor_detail(pg_temp.area_id('tenant'),pg_temp.area_id('a'),pg_temp.area_id('op'))->'candidates')=1,
+    'assignment candidates honor area and grant');
+SELECT pg_temp.check_area(public.rpc_wls_monitor_assign(pg_temp.area_id('tenant'),pg_temp.area_id('a'),pg_temp.area_id('op'),NULL,pg_temp.area_id('monitor'))->>'assignment_id' IS NOT NULL,'supervisor assigns explicit monitor');
+SELECT pg_temp.area_actor('monitor','a');
+SELECT pg_temp.check_area((public.rpc_wls_monitor_detail(pg_temp.area_id('tenant'),pg_temp.area_id('a'),pg_temp.area_id('op'))->>'operating_margin_percent')::numeric=22,
+    'assigned monitor receives percentage only');
+SELECT pg_temp.check_area(NOT (public.rpc_wls_monitor_detail(pg_temp.area_id('tenant'),pg_temp.area_id('a'),pg_temp.area_id('op'))->'operation') ?|
+    ARRAY['provider_cost_amount','customer_price_amount'],'monitor cannot see raw costs');
+SELECT pg_temp.check_area(public.rpc_wls_monitor_detail(pg_temp.area_id('tenant'),pg_temp.area_id('a'),pg_temp.area_id('ob'))->>'error'='unauthorized',
+    'monitor cannot read another company');
 SELECT pg_temp.area_actor('director2','a');
 SELECT pg_temp.check_area(public.rpc_delivery_dashboard(pg_temp.area_id('tenant')) ? 'operations','second director dashboard API');
+SELECT pg_temp.check_area(pg_temp.edit_partner(2,'{"notes":"QA"}')->>'error'='unauthorized','read-only partner user cannot edit');
 SELECT pg_temp.area_actor('quotes','a');
 SELECT pg_temp.check_area(jsonb_array_length(public.rpc_wls_module_list(pg_temp.area_id('tenant'),pg_temp.area_id('a'),'commercial')->'choices')=1,'commercial operator sees own company choices');
 SELECT pg_temp.check_area(public.rpc_wls_module_action(pg_temp.area_id('tenant'),pg_temp.area_id('a'),'commercial','create',NULL,gen_random_uuid(),
     jsonb_build_object('label','Cruce QA','customer_id',pg_temp.area_id('customer_b')))->>'error'='invalid_customer_or_label','commercial rejects another company customer');
+DO $$
+DECLARE t uuid:=pg_temp.area_id('tenant'); c uuid:=pg_temp.area_id('a'); deal uuid; reply jsonb;
+BEGIN
+    reply:=public.rpc_wls_module_action(t,c,'commercial','create',NULL,gen_random_uuid(),
+        jsonb_build_object('label','Cotización sin precio QA','customer_id',pg_temp.area_id('customer_a'),
+            'service_type','Carga general QA','origin','Monterrey','origin_state','Nuevo León','origin_country','MX',
+            'destination','Saltillo','destination_state','Coahuila','destination_country','MX',
+            'cargo','Carga sintética','window_start',now()+interval '1 day','window_end',now()+interval '26 hours'));
+    deal:=(reply->>'id')::uuid;
+    PERFORM pg_temp.check_area(deal IS NOT NULL,'operator creates quote without admin');
+    reply:=public.rpc_wls_module_action(t,c,'commercial','submit',deal,gen_random_uuid(),'{}');
+    PERFORM pg_temp.check_area(reply->>'error' IS NULL,'operator submits quote without admin');
+    reply:=public.rpc_wls_module_action(t,c,'commercial','approve',deal,gen_random_uuid(),'{}');
+    PERFORM pg_temp.check_area(reply->>'error' IS NULL,'operator approves with pipeline.approve');
+    reply:=public.rpc_wls_module_action(t,c,'commercial','convert',deal,gen_random_uuid(),'{}');
+    PERFORM pg_temp.check_area(reply->>'operation_id' IS NOT NULL,'operator converts via explicit capabilities');
+END $$;
 SELECT pg_temp.check_area(public.rpc_delivery_create_operation_once(pg_temp.area_id('tenant'),gen_random_uuid(),'NO-OP-AREA')->>'error'='unauthorized','quote conversion grant cannot capture directly');
 SELECT pg_temp.area_actor('billing','a');
 SELECT pg_temp.check_area(public.rpc_delivery_receivables_page(pg_temp.area_id('tenant'))->>'error'='unauthorized','billing cannot use treasury API');
+SELECT pg_temp.check_area((public.rpc_wls_billing_workspace(pg_temp.area_id('tenant'),pg_temp.area_id('a'))#>>'{documents,0,folio}')='CFDI-A-QA',
+    'billing has own fiscal document');
+SELECT pg_temp.check_area(jsonb_array_length(public.rpc_wls_billing_workspace(pg_temp.area_id('tenant'),pg_temp.area_id('a'))->'documents')=1,
+    'foreign company CFDI omitted');
+SELECT pg_temp.check_area(public.rpc_wls_billing_workspace(pg_temp.area_id('tenant'),pg_temp.area_id('a'))->>'complements_allowed'='true',
+    'complement capability is explicit');
+SELECT pg_temp.check_area(public.rpc_wls_billing_workspace(pg_temp.area_id('tenant'),pg_temp.area_id('a'))::text NOT LIKE '%SYNTHETIC_PRIVATE_FISCAL_CANARY%',
+    'billing projection omits free text');
+SELECT pg_temp.check_area(public.rpc_wls_billing_workspace(pg_temp.area_id('tenant'),pg_temp.area_id('b'))->>'error'='unauthorized',
+    'billing cannot switch to another company by RPC');
 SELECT pg_temp.area_actor('treasury','a');
+SELECT pg_temp.check_area(public.rpc_wls_billing_workspace(pg_temp.area_id('tenant'),pg_temp.area_id('a'))->>'error'='unauthorized','treasury cannot read fiscal data despite existing grant');
 SELECT pg_temp.check_area(public.rpc_delivery_receivables_page(pg_temp.area_id('tenant')) ? 'items','treasury sees authorized receivables');
 SELECT pg_temp.check_area(public.rpc_delivery_receivables_page(pg_temp.area_id('tenant'),'',NULL,50,true)->>'error'='unauthorized','treasury export requires its own grant');
 SELECT pg_temp.area_actor('traffic','a');
