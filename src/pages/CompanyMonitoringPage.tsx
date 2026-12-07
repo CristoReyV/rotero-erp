@@ -1,3 +1,4 @@
+import { formatOperatingMargin } from '@/components/operations/operation360';
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/ui/Button';
@@ -21,6 +22,7 @@ type Report = Position & { id: string; published_at: string; travel_state: Monit
 type Page<T> = { items: T[]; has_more: boolean };
 type Detail = {
     operation: OperationStub & { unit_reference: string | null }; history: Page<Report>; last_location: Position | null;
+    operating_margin_percent?: number | null;
     assignment_id: string | null; monitor_user_id: string | null; can_publish: boolean; can_assign: boolean;
     candidates: Array<{ user_id: string; display_name: string }>;
 };
@@ -182,6 +184,7 @@ function ShipmentMonitoring({ scope, operationId, onAssignment }: { scope: Scope
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0"><h2 className="break-words text-lg font-bold">{detail.operation.reference_code}</h2>
                     <p className="break-words text-sm text-text-muted">{detail.operation.route_summary || 'Ruta por confirmar'}</p>
+                    <p className="text-sm">Margen operativo · {formatOperatingMargin(detail.operating_margin_percent)}</p>
                     {detail.operation.unit_reference && <p className="break-words text-sm">Unidad: {detail.operation.unit_reference}</p>}</div>
                 <Button onClick={refresh}>Actualizar</Button>
             </div>

@@ -8,6 +8,7 @@ import { OperationTimeline } from './OperationTimeline';
 import { OperationIncidents } from './OperationIncidents';
 import { OperationEvidence } from './OperationEvidence';
 import { OperationCrossings } from './OperationCrossings';
+import { formatOperatingMargin } from './operation360';
 import { OperationEconomics } from './OperationEconomics';
 import { OperationReadiness } from './OperationReadiness';
 import { getOperationStatus } from './operationsControl';
@@ -30,12 +31,12 @@ type Tab =
     | 'economics';
 const BASE_TABS: { value: Tab; label: string }[] = [
     { value: 'overview', label: 'Resumen' },
-    { value: 'execution', label: 'Ejecución' },
+    { value: 'execution', label: 'EjecuciÃ³n' },
     { value: 'timeline', label: 'Timeline' },
     { value: 'incidents', label: 'Incidencias' },
     { value: 'documents', label: 'Documentos' },
     { value: 'evidence', label: 'Evidencias' },
-    { value: 'economics', label: 'Economía' },
+    { value: 'economics', label: 'EconomÃ­a' },
 ];
 
 export function Operation360Panel(
@@ -167,12 +168,12 @@ export function Operation360Panel(
                     <div className='min-w-0'>
                         <div className='flex flex-wrap items-center gap-2'>
                             <h2 className='min-w-0 break-words text-lg font-bold text-slate-900'>
-                                Operation 360 · {operation.id}
+                                Operation 360 Â· {operation.id}
                             </h2>
                             <Badge variant={status.variant}>{status.label}</Badge>
                         </div>
                         <p className='mt-1 text-xs text-slate-400'>
-                            Ejecución contratada y expediente operativo centralizado
+                            EjecuciÃ³n contratada y expediente operativo centralizado
                         </p>
                     </div>
                     <div className='flex items-center gap-2'>
@@ -215,7 +216,7 @@ export function Operation360Panel(
                     {loading
                         ? (
                             <div className='flex h-full items-center justify-center gap-2 text-sm text-slate-400'>
-                                <Loader2 className='animate-spin' />Cargando expediente operativo…
+                                <Loader2 className='animate-spin' />Cargando expediente operativoâ€¦
                             </div>
                         )
                         : error && !data
@@ -280,7 +281,7 @@ export function Operation360Panel(
                                                                 onClick={onOverrideCancel}
                                                                 className='inline-flex items-center gap-2 rounded-xl bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700'
                                                             >
-                                                                <Ban size={14} />Cancelación con motivo
+                                                                <Ban size={14} />CancelaciÃ³n con motivo
                                                             </button>
                                                         )}
                                                 </div>
@@ -305,7 +306,7 @@ export function Operation360Panel(
                                                         </p>
                                                     </div>
                                                     <p className='mt-2 text-xs text-slate-500'>
-                                                        Consulta los archivos autorizados, sus versiones y los requisitos de esta operación.
+                                                        Consulta los archivos autorizados, sus versiones y los requisitos de esta operaciÃ³n.
                                                     </p>
                                                 </div>
                                             </div>
@@ -345,6 +346,7 @@ export function Operation360Panel(
                                             onRefresh={refresh}
                                         />
                                     )}
+                                    {tab === 'overview' && <p className='my-3 rounded-xl border p-3 text-sm'>Margen operativo Â· {formatOperatingMargin(data.operation.operating_margin_percent)}</p>}
                                     {tab === 'economics' && financial && <OperationEconomics data={data} />}
                                 </div>
                             )}

@@ -38,7 +38,7 @@ const LoginPage = () => {
         return () => { mounted.current = false; };
     }, []);
     React.useEffect(() => {
-        if (access.status === 'authorized') navigate('/dashboard', { replace: true });
+        if (access.status === 'authorized') navigate('/inicio', { replace: true });
     }, [access.status, navigate]);
 
     const handleLogin = async (e: React.FormEvent) => {
